@@ -6,6 +6,8 @@ import (
 	"soldier/cmd/utils"
 )
 
+//region Constants
+
 // ArrivalRadius is how close a soldier must get to the target's last known
 // position for the army to consider it has checked that spot.
 const ArrivalRadius = 1
@@ -16,9 +18,26 @@ const ArrivalRadius = 1
 type ArmyStrategy int
 
 const (
-	Default         ArmyStrategy = iota // S2: advance together on the goal, focusing fire on the target
-	SharedKnowledge                     // S1: not implemented yet, falls back to Default
+	S0Individual ArmyStrategy = iota
+	S1SharedIntel
+	S2FocusFire // S2: advance together on the goal, focusing fire on the target
+	S3Cohesion
 )
+
+func (s ArmyStrategy) String() string {
+	switch s {
+	case S0Individual:
+		return "S0Individual"
+	case S1SharedIntel:
+		return "S1SharedIntel"
+	case S2FocusFire:
+		return "S2FocusFire"
+	case S3Cohesion:
+		return "S3Cohesion"
+	default:
+		return "UnknownStrategy"
+	}
+}
 
 // Planning identifies what an army is currently set on doing. Each
 // strategy's <name>StrategyPlan updates it once per turn (see Army.Plan),
@@ -41,10 +60,10 @@ func (p Planning) String() string {
 	}
 }
 
+// region Army Definition
 // Army groups every unit sharing an allegiance under a single general. It is
 // formed the moment the first unit of an allegiance is spawned (see
-// World.enlist); IsActive reports whether it actually has anyone to
-// coordinate with yet.
+// World.enlist).
 type Army struct {
 	Allegiance  int
 	Strategy    ArmyStrategy
@@ -69,7 +88,7 @@ func NewArmy(general *Unit) *Army {
 	soldiers = append(soldiers, general)
 	return &Army{
 		Allegiance: general.Allegiance,
-		Strategy:   Default,
+		Strategy:   S0Individual, //Default strategy is S0
 		Soldiers:   soldiers,
 		General:    general,
 		Known:      make(KnownMap),
@@ -77,6 +96,7 @@ func NewArmy(general *Unit) *Army {
 	}
 }
 
+// region Communication
 // BeginTurn starts a new turn of the army's shared awareness: it advances
 // the clock used to timestamp sightings and forgets whether the target was
 // in sight, since that has to be confirmed again this turn. Call it before
@@ -160,6 +180,13 @@ func (a *Army) Perceive(targets []*Unit) {
 	}
 }
 
+// region Tests
+func (a *Army) SharesIntel() bool {
+	return a.Strategy != S0Individual
+}
+
+// region Goal
+
 // Plan lets the army's strategy update CurrentPlan (and anything else it
 // plans at army level) for this turn, by calling the matching
 // <name>StrategyPlan. World calls it once per army per turn, after every
@@ -171,12 +198,22 @@ func (a *Army) Perceive(targets []*Unit) {
 // -> Instead of going toward a goal, it regroups
 func (a *Army) Plan(size int) {
 	switch a.Strategy {
+	case S0Individual:
+		//TO-DO : Planning
+		break
+	case S1SharedIntel:
+		//TO-DO : Planning
+		break
+	case S2FocusFire:
+		//TO-DO : Planning
+		break
+	case S3Cohesion:
+		//TO-DO : Planning
+		break
 	default:
 		a.defaultStrategyPlan(size)
 	}
 }
-
-// region Goal
 
 // resolveGoal decides where the army heads this turn: the target itself
 // while it's in sight, otherwise the spot where it was last seen. If a

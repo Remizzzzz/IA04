@@ -154,7 +154,7 @@ func NewUnit(strategy Strategy, allegiance int, unitType UnitType) *Unit {
 // done while deciding.
 func (u *Unit) Remember(p geometry.Pos, passable bool) {
 	u.Known[p] = passable
-	if u.Strategy == Coordinated && u.Army != nil {
+	if u.Strategy == Coordinated && u.Army != nil && u.Army.SharesIntel() {
 		u.Army.Known[p] = passable
 		u.Army.lastSeen[p] = u.Army.clock
 	}
@@ -164,7 +164,7 @@ func (u *Unit) Remember(p geometry.Pos, passable bool) {
 // Knowledge returns the terrain memory this unit plans its routes with: its
 // army's shared memory if it coordinates with one, its own otherwise.
 func (u *Unit) Knowledge() KnownMap {
-	if u.Strategy == Coordinated && u.Army != nil {
+	if u.Strategy == Coordinated && u.Army != nil && u.Army.SharesIntel() {
 		return u.Army.Known
 	}
 	return u.Known
@@ -223,7 +223,7 @@ func (u *Unit) strategyCoordinated(order Order) Action {
 	reachable := order.Reachable
 	targets := order.Targets
 	distance := order.Distance
-	if u.Army != nil && u.Army.IsActive() && u.Army.General.Alive {
+	if u.Army != nil && u.Army.General != nil {
 		return u.Army.Decide(u, reachable, targets, distance)
 	}
 	return u.strategyRandom(order)
