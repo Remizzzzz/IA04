@@ -115,8 +115,8 @@ func SimulateArmyWorld(numberOfArmies int, soldiersPerArmy int, cfg world.MapCon
 			fmt.Print("\033[H\033[2J") //Refresh console
 			w.PrintWorld()
 			for _, army := range w.Armies {
-				fmt.Printf("Army (allegiance %d): %d soldiers, phase=%s, general at %v\n",
-					army.Allegiance, len(army.Soldiers), army.Phase, army.General.Position)
+				fmt.Printf("Army (allegiance %d): %d soldiers, plan=%s, general at %v\n",
+					army.Allegiance, len(army.Soldiers), army.CurrentPlan, army.General.Position)
 			}
 			fmt.Println("Tap 'Enter' to end simulation")
 			w.Turn()
