@@ -3,6 +3,7 @@ package world
 import (
 	"container/heap"
 	"fmt"
+	"math/rand"
 	"soldier/cmd/agents"
 	"soldier/cmd/geometry"
 	"soldier/cmd/utils"
@@ -19,13 +20,13 @@ const (
 
 // RandCase returns obstacle with roughly probabilitY% chance, free otherwise.
 // probabilitY must be between 0 and 100 inclusive.
-func RandCase(probabilitY int) Tile {
+func RandCase(rng *rand.Rand, probabilitY int) Tile {
 	if probabilitY > 100 {
 		panic("Invalid probabilitY (over 100%)")
 	} else if probabilitY < 0 {
 		panic("Invalid probabilitY (under 0%)")
 	}
-	choice := utils.RandInt(0, 100)
+	choice := utils.RandInt(rng, 0, 100)
 	result := choice >= probabilitY
 	if result {
 		return free
@@ -47,16 +48,18 @@ type World struct {
 	Armies    []*agents.Army  // every army formed so far, one per distinct allegiance seen
 	TurnCount int             // nombre de tours joués depuis le début de la partie
 	MapCfg    MapConfig
+	rng       *rand.Rand // current game generator, created from MapCfg.Seed
 }
 
 // NewWorld creates the world, with a map determined by its MapConfig
 func NewWorld(cfg MapConfig) *World {
-	grid, FreePos := NewMapFromConfig(cfg)
+	rng := rand.New(rand.NewSource(cfg.Seed))
+	grid, FreePos := NewMapFromConfig(cfg, rng)
 	print := make(map[Tile]string)
 	print[free] = "[ ]"
 	print[occupied] = "[X]"
 	print[obstacle] = "[O]"
-	return &World{Grid: grid, Printable: print, FreeTiles: FreePos, MapCfg: cfg}
+	return &World{Grid: grid, Printable: print, FreeTiles: FreePos, MapCfg: cfg, rng: rng}
 }
 
 // SetTile sets the tile value at pos.
@@ -144,13 +147,12 @@ func (w *World) GetNeighbours(pos geometry.Pos) []geometry.Pos {
 // GetRandomPos returns a uniformly random position within the grid bounds
 // (may or may not be free).
 func (w *World) GetRandomPos() geometry.Pos {
-	return geometry.Pos{X: utils.RandInt(0, w.MapCfg.Size), Y: utils.RandInt(0, w.MapCfg.Size)}
+	return geometry.Pos{X: utils.RandInt(w.rng, 0, w.MapCfg.Size), Y: utils.RandInt(w.rng, 0, w.MapCfg.Size)}
 }
 
 // GetRandomFreePos returns a random position that is still free.
 // TODO: For larger scenarios, avoid rebuilding the available-tile slice on
 // every spawn and return an error instead of panicking when no tile remains.
-// TODO: Allow a configurable random seed to reproduce initial placements.
 func (w *World) GetRandomFreePos() geometry.Pos {
 	available := make([]geometry.Pos, 0)
 	for _, p := range w.FreeTiles {
@@ -161,7 +163,7 @@ func (w *World) GetRandomFreePos() geometry.Pos {
 	if len(available) == 0 {
 		panic("cannot spawn unit: no free tile remains")
 	}
-	return available[utils.RandInt(0, len(available))]
+	return available[utils.RandInt(w.rng, 0, len(available))]
 }
 
 // enlist finds the Army matching u's allegiance, or forms a new one with u

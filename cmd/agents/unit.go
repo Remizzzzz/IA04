@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"math/rand"
 	"soldier/cmd/geometry"
 	"soldier/cmd/utils"
 )
@@ -88,6 +89,7 @@ type Unit struct {
 	Alive       bool                 //When it's dead, the unit should notify its army
 	Orders      chan Order           // World -> Unit, sent at the start of each turn
 	Actions     chan Action          // Unit -> World, the action chosen for this turn
+	Rng         *rand.Rand           // generator specific to the unit, provided by World at spawn (each goroutine has its own)
 
 	//Combat properties
 	LifePoints     int
@@ -220,7 +222,7 @@ func (u *Unit) strategyRandom(order Order) Action {
 	if len(others) == 0 {
 		return Action{Kind: Stay}
 	}
-	return Action{Kind: Move, Target: others[utils.RandInt(0, len(others))]}
+	return Action{Kind: Move, Target: others[utils.RandInt(u.Rng, 0, len(others))]}
 }
 
 // strategyCoordinated asks the unit's Army what to do when it actually has
