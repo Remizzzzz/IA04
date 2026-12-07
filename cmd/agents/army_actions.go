@@ -10,8 +10,12 @@ func (a *Army) Decide(u *Unit, reachable []geometry.Pos, targets []*Unit, distan
 		return a.s0Strategy(u, reachable, targets, distance)
 	case S1SharedIntel:
 		return a.s1Strategy(u, reachable, targets, distance)
-	default:
+	case S2FocusFire:
 		return a.s2Strategy(u, reachable, targets, distance)
+	case S3Cohesion:
+		return a.s3Strategy(u, reachable, targets, distance) //Here the distance func used is walkDistances, not distance
+	default:
+		panic("Unknown strategy")
 	}
 }
 
@@ -52,9 +56,13 @@ func (a *Army) shootAction(u *Unit, targets []*Unit) (Action, bool) {
 // distance - that's what lets it route around an obstacle or another unit
 // even when the first step of that route doesn't itself get any closer.
 func moveToward(u *Unit, reachable []geometry.Pos, target geometry.Pos, distance DistanceFunc) Action {
-	best, bestDist := u.Position, effectiveDistance(distance(u.Position, target))
+	best, bestDist := u.Position, distance(u.Position, target)
 	for _, p := range reachable {
-		if d := effectiveDistance(distance(p, target)); d < bestDist {
+		d := distance(p, target)
+		if d == -1 {
+			continue // no route from p at all
+		}
+		if bestDist == -1 || d < bestDist {
 			best, bestDist = p, d
 		}
 	}
@@ -69,9 +77,16 @@ func moveToward(u *Unit, reachable []geometry.Pos, target geometry.Pos, distance
 // distance from threat, using the same A* distance oracle as moveToward but
 // maximizing instead of minimizing.
 func moveAwayFrom(u *Unit, reachable []geometry.Pos, threat geometry.Pos, distance DistanceFunc) Action {
-	best, bestDist := u.Position, effectiveDistance(distance(u.Position, threat))
+	best, bestDist := u.Position, distance(u.Position, threat)
+	if bestDist == -1 {
+		return Action{Kind: Stay} // the threat has no route to u: already as safe as it gets
+	}
 	for _, p := range reachable {
-		if d := effectiveDistance(distance(p, threat)); d > bestDist {
+		d := distance(p, threat)
+		if d == -1 {
+			return Action{Kind: Move, Target: p} // the threat has no route to p: safest possible
+		}
+		if d > bestDist {
 			best, bestDist = p, d
 		}
 	}

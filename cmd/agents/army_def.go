@@ -54,7 +54,8 @@ type Planning int
 
 const (
 	PlanDefault Planning = iota // follow the strategy's usual behavior
-	PlanRegroup                 // gather around the general (will be used in future strategy maybe)
+	PlanRegroup                 // gather around the general (see regroup.go)
+	PlanAdvance                 // the army heads for its goal (how, (in formation for example), is up to the strategy)
 )
 
 func (p Planning) String() string {
@@ -63,6 +64,8 @@ func (p Planning) String() string {
 		return "Default"
 	case PlanRegroup:
 		return "Regroup"
+	case PlanAdvance:
+		return "Advance"
 	default:
 		return "Unknown"
 	}
@@ -128,17 +131,59 @@ func (a *Army) anySoldierWithin(p geometry.Pos, radius int) bool {
 	return false
 }
 
+//Those 3 functions replace borderKnownGround
+
 // Made by Claude :
-// bordersKnownGround reports whether p has a passable neighbor in known,
-// i.e. whether whoever owns that memory could walk up to p to see what's
-// there.
-func bordersKnownGround(known KnownMap, p geometry.Pos) bool {
-	for _, d := range [...]geometry.Pos{{X: 1}, {X: -1}, {Y: 1}, {Y: -1}} {
-		if known[geometry.Pos{X: p.X + d.X, Y: p.Y + d.Y}] {
+// walkDistances returns the walking distance from every tile of the army's
+// known terrain to p, through known passable tiles only (a BFS from p),
+// ignoring units. p itself is at distance 0 even if it isn't known yet, so
+// it can be an exploration goal. Tiles with no known route to p are absent.
+func (a *Army) walkDistances(p geometry.Pos) map[geometry.Pos]int {
+	return a.walkDistancesThrough(p, func(q geometry.Pos) bool { return a.Known[q] })
+}
+
+// Made by Claude :
+// freeWalkDistances is walkDistances going around the army's own soldiers:
+// only known passable tiles no soldier stands on are walked through. That's
+// how a soldier actually moves (its path search avoids the units it sees),
+// so a tile absent from the result has no route to p that allies leave open
+// - even if its neighbour is free, the way may be blocked further on.
+func (a *Army) freeWalkDistances(p geometry.Pos, occupied map[geometry.Pos]bool) map[geometry.Pos]int {
+	return a.walkDistancesThrough(p, func(q geometry.Pos) bool { return a.Known[q] && !occupied[q] })
+}
+
+func (a *Army) walkDistancesThrough(p geometry.Pos, passable func(geometry.Pos) bool) map[geometry.Pos]int {
+	walk := map[geometry.Pos]int{p: 0}
+	geometry.BFS(a.mapSize, []geometry.Pos{p}, passable,
+		func(q, from geometry.Pos) bool {
+			walk[q] = walk[from] + 1
+			return true
+		})
+	return walk
+}
+
+// Made by Claude :
+// hasFreeRoute reports whether a unit standing on p has an open way to
+// wherever freeWalk was computed from: a free neighbouring tile (no soldier
+// on it) from which allies leave a route open. A unit with one always has a
+// move that shortens its real path, so it isn't stuck.
+func hasFreeRoute(p geometry.Pos, freeWalk map[geometry.Pos]int, occupied map[geometry.Pos]bool) bool {
+	for _, dir := range [...]geometry.Pos{{X: 1}, {X: -1}, {Y: 1}, {Y: -1}} {
+		n := geometry.Pos{X: p.X + dir.X, Y: p.Y + dir.Y}
+		if _, open := freeWalk[n]; open && !occupied[n] {
 			return true
 		}
 	}
 	return false
+}
+
+// alliedTiles returns the set of tiles the army's soldiers stand on.
+func (a *Army) alliedTiles() map[geometry.Pos]bool {
+	occupied := make(map[geometry.Pos]bool, len(a.Soldiers))
+	for _, s := range a.Soldiers {
+		occupied[s.Position] = true
+	}
+	return occupied
 }
 
 // inSight reports whether enemy was seen by a soldier this turn.

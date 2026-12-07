@@ -1,9 +1,6 @@
 package agents
 
-import (
-	"math"
-	"soldier/cmd/geometry"
-)
+import "soldier/cmd/geometry"
 
 // S0 makes no macro plan for the army, each unit act individually
 func (a *Army) s0StrategyPlan() {
@@ -36,6 +33,80 @@ func (a *Army) s2StrategyPlan() {
 	a.resolveGoal(a.mapSize)
 }
 
+// s3StrategyPlan is basically S2's plan, held together around a tank:
+//  1. If the general's not a tank, and there's a tank in the army, reassign the tank as the general
+//  2. Plans like S2: common target and goal.
+//  3. Pick the macro plan for the army
+//     - PlanAdvance when enemy is sight or when army is regrouped
+//     - PlanRegroup if army is not grouped (calculated with a distance thresholds)
+func (a *Army) s3StrategyPlan() {
+	if a.General.UnitType != Tank {
+		var tank *Unit
+		tankDist := 0
+		for _, s := range a.Soldiers {
+			if s.UnitType != Tank {
+				continue
+			}
+			if d := geometry.ManhattanDistance(s.Position, a.General.Position); tank == nil || d < tankDist {
+				tank, tankDist = s, d
+			}
+		}
+		if tank != nil {
+			a.General = tank
+		}
+	}
+
+	a.forgetVanished()
+	_, known := a.Sightings[a.Target]
+	if !known {
+		a.Target = a.choseTarget(ClosestToGeneral)
+	}
+	a.resolveGoal(a.mapSize)
+
+	// Once regrouped, the army counts as regrouped until it strays this much
+	// beyond r (the threshold): soldiers marching ahead toward the goal don't call everyone
+	// back right away.
+	const margin = 4
+
+	enemyInSight := false
+	for _, s := range a.Sightings {
+		if s.Turn == a.clock {
+			enemyInSight = true
+			break
+		}
+	}
+
+	r := cohesionRadius(len(a.Soldiers))
+	switch {
+	case enemyInSight:
+		// contact: fight rather than fall back to regroup
+		a.CurrentPlan = PlanAdvance
+	case a.CurrentPlan == PlanRegroup && !a.isRegrouped(r):
+		// still gathering: keep regrouping
+	case a.CurrentPlan != PlanRegroup && !a.isRegrouped(r+margin):
+		a.CurrentPlan = PlanRegroup
+	default:
+		a.CurrentPlan = PlanAdvance
+	}
+}
+
+// Made by Claude (pure mathematics) :
+// cohesionRadius is how far (Manhattan) a soldier may stray from its
+// general, for an army of n soldiers: the smallest radius whose diamond
+// around the general (2r²+2r+1 tiles) holds twice the army, leaving about
+// one free tile per soldier for obstacles and moves, plus one since the
+// general's tile and the ring around it stay free (see s3Strategy) - 3 for
+// 4 soldiers, 4 for 10, 5 for 20, 11 for 100. It shrinks as the army loses
+// soldiers. A pure function of the army size, recomputed where needed
+// instead of being stored on the army.
+func cohesionRadius(n int) int {
+	r := 1
+	for 2*r*r+2*r+1 < 2*n {
+		r++
+	}
+	return r + 1
+}
+
 // Plan lets the army's strategy update CurrentPlan (and anything else it
 // plans at army level) for this turn, by calling the matching
 // <name>StrategyPlan. World calls it once per army per turn, after every
@@ -54,7 +125,7 @@ func (a *Army) Plan(size int) {
 	case S2FocusFire:
 		a.s2StrategyPlan()
 	case S3Cohesion:
-		a.s2StrategyPlan() //TO-DO : s3StrategyPlan
+		a.s3StrategyPlan()
 	default:
 		panic("Unknown strategy")
 	}
@@ -76,26 +147,46 @@ func (a *Army) resolveGoal(size int) {
 // Made by Claude :
 // explorationGoal picks where to look for a new target, from a terrain
 // memory (known, and lastSeen: the turn each known tile was last seen) and a
-// starting point from: the unexplored tile bordering known ground that's
-// closest to from, or once everything reachable has been seen, the known
-// tile seen longest ago (a patrol, since enemies move around and a tile seen
-// long ago may hide one now). Returns false if every known tile was seen on
-// turn clock (the current one), leaving nothing to check. It works on any
-// memory: an army's shared one (from = its general) or a single unit's own
-// (from = the unit), for a unit exploring on its own. size is the width of
-// the (square) battlefield.
+// starting point from: the unexplored tile that's the shortest walk from
+// from, or once everything reachable has been seen, the known tile seen
+// longest ago (a patrol, since enemies move around and a tile seen long ago
+// may hide one now). Only tiles from can actually walk to through known
+// passable ground count, at their walking distance: ground glimpsed over
+// obstacles but with no known way in (and the unexplored tiles around it)
+// would otherwise make a goal nobody can ever reach, freezing whoever heads
+// for it. Returns false if every reachable known tile was seen on turn clock
+// (the current one), leaving nothing to check. It works on any memory: an
+// army's shared one (from = its general) or a single unit's own (from = the
+// unit), for a unit exploring on its own. size is the width of the (square)
+// battlefield.
 func explorationGoal(known KnownMap, lastSeen map[geometry.Pos]int, from geometry.Pos, size, clock int) (geometry.Pos, bool) {
+	walk := map[geometry.Pos]int{from: 0} // walking distance from from, over known passable ground
+	geometry.BFS(size, []geometry.Pos{from},
+		func(p geometry.Pos) bool { return known[p] },
+		func(p, prev geometry.Pos) bool {
+			walk[p] = walk[prev] + 1
+			return true
+		})
+
 	var best geometry.Pos
 	bestDist := 0
 	found := false
 
+	// An unexplored tile is one step beyond its closest reachable neighbour.
+	// Scanning in Y then X order makes ties go to the lowest position.
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
 			p := geometry.Pos{X: x, Y: y}
-			if _, seen := known[p]; seen || !bordersKnownGround(known, p) {
+			if _, seen := known[p]; seen {
 				continue
 			}
-			if d := geometry.ManhattanDistance(from, p); !found || d < bestDist {
+			d := -1
+			for _, dir := range [...]geometry.Pos{{X: 1}, {X: -1}, {Y: 1}, {Y: -1}} {
+				if dn, reachable := walk[geometry.Pos{X: p.X + dir.X, Y: p.Y + dir.Y}]; reachable && (d < 0 || dn+1 < d) {
+					d = dn + 1
+				}
+			}
+			if d >= 0 && (!found || d < bestDist) {
 				best, bestDist, found = p, d, true
 			}
 		}
@@ -108,10 +199,11 @@ func explorationGoal(known KnownMap, lastSeen map[geometry.Pos]int, from geometr
 	// iteration order is random in Go, and the choice has to be reproducible.
 	oldest := 0
 	for p, passable := range known {
-		if !passable {
+		d, reachable := walk[p]
+		if !passable || !reachable {
 			continue
 		}
-		seen, d := lastSeen[p], geometry.ManhattanDistance(from, p)
+		seen := lastSeen[p]
 		if !found || seen < oldest ||
 			(seen == oldest && (d < bestDist ||
 				(d == bestDist && (p.Y < best.Y || (p.Y == best.Y && p.X < best.X))))) {
@@ -140,16 +232,4 @@ func nearestEnemy(u *Unit, targets []*Unit) *Unit {
 		}
 	}
 	return nearest
-}
-
-// Made by Claude :
-// effectiveDistance treats an unreachable path (-1, no route exists at all)
-// as farther than any real path on the grid: worse than any finite distance
-// when trying to approach a target, and the safest possible outcome when
-// trying to flee one.
-func effectiveDistance(d int) int {
-	if d < 0 {
-		return math.MaxInt
-	}
-	return d
 }
