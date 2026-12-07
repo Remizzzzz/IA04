@@ -40,7 +40,7 @@ func RandCase(probabilitY int) Tile {
 // Turn), which is what lets World hold *agents.Unit references without
 // agents importing world back.
 type World struct {
-	Grid      [][]Tile // indexed Grid[y][x]: row first, then column (see geometry.Pos)
+	Grid      [][]Tile        // indexed Grid[y][x]: row first, then column (see geometry.Pos)
 	Printable map[Tile]string // text representation of each Tile, used by PrintWorld
 	FreeTiles []geometry.Pos  // tiles that were free at world creation time (used to spawn units)
 	Units     []*agents.Unit  // every unit currently in the world
@@ -175,7 +175,7 @@ func (w *World) enlist(u *agents.Unit) {
 			return
 		}
 	}
-	army := agents.NewArmy(u)
+	army := agents.NewArmy(u, w.MapCfg.Size)
 	u.Army = army
 	w.Armies = append(w.Armies, army)
 }
@@ -492,8 +492,8 @@ func (w *World) ResolveDamage(target *agents.Unit, damage int) {
 // region Simulate
 
 // Turn runs one simulation step. It first updates every army's shared state
-// (phase, terrain memory, whether its target is in sight, where it heads
-// this turn) - that happens here, sequentially, in this single goroutine,
+// (terrain memory, whether its target is in sight, the army-level action and
+// where it heads this turn) - that happens here, sequentially, in this single goroutine,
 // before any unit starts deciding, so it's safe for every soldier's
 // concurrent decision to read that state afterwards without a race. It then
 // sends every unit this turn's vision, reachable tiles and shootable
@@ -505,10 +505,9 @@ func (w *World) Turn() {
 	w.TurnCount++
 	for _, army := range w.Armies {
 		army.BeginTurn()
-		army.UpdatePhase()
 	}
 
-	// Every memory write (observe, Perceive, ResolveGoal) happens before any
+	// Every memory write (observe, Perceive, Plan) happens before any
 	// unit decides. Each Distance closure only reads that memory lazily while
 	// its unit decides, so by then its army's shared map already holds every
 	// soldier's sightings from this turn, and nothing writes to it concurrently.
@@ -528,7 +527,7 @@ func (w *World) Turn() {
 		}
 	}
 	for _, army := range w.Armies {
-		army.ResolveGoal(w.MapCfg.Size)
+		army.Plan(w.MapCfg.Size)
 	}
 
 	for _, u := range w.Units {

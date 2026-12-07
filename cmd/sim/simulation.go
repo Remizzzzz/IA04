@@ -19,23 +19,16 @@ import (
 // TODO: Add an optional random composition with configurable min/max total (useful for the simulation later on)
 // units and min/max counts per type. Validate that these bounds are compatible
 // with each other and the available tiles; keep the fixed scenario available.
-func SimulateArmyWorldWithComposition(cfg world.MapConfig) {
+func SimulateArmyWorldWithComposition(cfg world.MapConfig, numberOfArmies int, composition []agents.UnitType, aStrategies []agents.ArmyStrategy) {
 	w := world.NewWorld(cfg)
-	composition := []agents.UnitType{
-		agents.Tank,
-		agents.Infantry,
-		agents.Infantry,
-		agents.Sniper,
-	}
 
-	w.SpawnArmies(2, composition, agents.Coordinated) // composition[0] (the tank) is each army's general
+	w.SpawnArmies(numberOfArmies, composition, aStrategies) // composition[0] (the tank) is each army's general
 
 	done := make(chan world.Result)
 	go func() {
 		for {
 			fmt.Print("\033[H\033[2J")
 			w.PrintWorld()
-			fmt.Println("Initial composition per army: 1 Tank, 2 Infantry, 1 Sniper.")
 			fmt.Printf("Tour %d / %d\n", w.TurnCount, world.MaxTurns)
 			fmt.Println("Press Enter to end simulation.")
 			w.Turn()
@@ -108,15 +101,19 @@ func SimulateArmyWorld(numberOfArmies int, soldiersPerArmy int, cfg world.MapCon
 	for i := range composition {
 		composition[i] = agents.Infantry
 	}
-	w.SpawnArmies(numberOfArmies, composition, agents.Coordinated)
+	strategies := make([]agents.ArmyStrategy, numberOfArmies)
+	for i := range strategies {
+		strategies[i] = agents.S2FocusFire
+	}
+	w.SpawnArmies(numberOfArmies, composition, strategies)
 
 	go func() {
 		for {
 			fmt.Print("\033[H\033[2J") //Refresh console
 			w.PrintWorld()
 			for _, army := range w.Armies {
-				fmt.Printf("Army (allegiance %d): %d soldiers, phase=%s, general at %v\n",
-					army.Allegiance, len(army.Soldiers), army.Phase, army.General.Position)
+				fmt.Printf("Army (allegiance %d): %d soldiers, plan=%s, general at %v\n",
+					army.Allegiance, len(army.Soldiers), army.CurrentPlan, army.General.Position)
 			}
 			fmt.Println("Tap 'Enter' to end simulation")
 			w.Turn()

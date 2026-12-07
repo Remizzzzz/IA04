@@ -123,9 +123,12 @@ func (w *World) Cluster(general geometry.Pos, count int) []geometry.Pos {
 	return results
 }
 
-func (w *World) SpawnArmies(nArmies int, composition []agents.UnitType, strategy agents.Strategy) {
+func (w *World) SpawnArmies(nArmies int, composition []agents.UnitType, aStrategies []agents.ArmyStrategy) {
 	if nArmies < 2 {
 		panic("Not enough armies")
+	}
+	if nArmies > len(aStrategies) {
+		panic("Not enough armies strategy specified")
 	}
 	var armiesIdx []int
 	switch w.MapCfg.Symmetry {
@@ -141,7 +144,10 @@ func (w *World) SpawnArmies(nArmies int, composition []agents.UnitType, strategy
 		for allegiance, general := range generalsPos {
 			armyPos := w.Cluster(general, len(composition))
 			for i, unitType := range composition {
-				w.SpawnAlliedAt(strategy, allegiance+1, armyPos[i], unitType)
+				u := w.SpawnAlliedAt(agents.Coordinated, allegiance+1, armyPos[i], unitType)
+				if u.Army.Strategy != aStrategies[allegiance] {
+					u.Army.Strategy = aStrategies[allegiance]
+				}
 			}
 		}
 		return
@@ -163,9 +169,12 @@ func (w *World) SpawnArmies(nArmies int, composition []agents.UnitType, strategy
 	}
 	generalPos := w.anchor()
 	armyPos := w.Cluster(generalPos, len(composition))
-	for k, a := range armiesIdx {
+	for allegiance, a := range armiesIdx {
 		for i, unitType := range composition {
-			w.SpawnAlliedAt(strategy, k+1, w.MapCfg.Symmetry.Transform(armyPos[i], w.MapCfg.Size)[a], unitType)
+			u := w.SpawnAlliedAt(agents.Coordinated, allegiance+1, w.MapCfg.Symmetry.Transform(armyPos[i], w.MapCfg.Size)[a], unitType)
+			if u.Army.Strategy != aStrategies[allegiance] {
+				u.Army.Strategy = aStrategies[allegiance]
+			}
 		}
 	}
 }
