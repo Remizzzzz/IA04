@@ -1,6 +1,7 @@
 package main
 
 import (
+	"soldier/cmd/agents"
 	"soldier/cmd/geometry"
 	"soldier/cmd/sim"
 	"soldier/cmd/world"
@@ -21,5 +22,7 @@ func main() {
 	// 	sim.SimulateArmyWorld(numberOfArmies, soldiersPerArmy, cfg)
 	// }
 
-	sim.SimulateArmyWorldWithComposition(cfg)
+	composition := []agents.UnitType{agents.Tank, agents.Infantry, agents.Infantry, agents.Sniper} // composition[0] is each army's general
+	strategies := []agents.ArmyStrategy{agents.S2FocusFire, agents.S2FocusFire}
+	sim.SimulateArmyWorldWithComposition(cfg, 2, composition, strategies)
 }

@@ -6,7 +6,7 @@ import (
 	"soldier/cmd/utils"
 )
 
-//region Constants
+//region Constants & type
 
 // ArrivalRadius is how close a soldier must get to the target's last known
 // position for the army to consider it has checked that spot.
@@ -60,6 +60,14 @@ func (p Planning) String() string {
 	}
 }
 
+// Sighting is what the army knows about one enemy, as of the last time a soldier saw it.
+type Sighting struct {
+	Position   geometry.Pos
+	Turn       int // a.clock when it was seen
+	LifePoints int // copied at sighting time, used by S2 to choose a target
+	UnitType   UnitType
+}
+
 // region Army Definition
 // Army groups every unit sharing an allegiance under a single general. It is
 // formed the moment the first unit of an allegiance is spawned (see
@@ -70,16 +78,14 @@ type Army struct {
 	CurrentPlan Planning // set by the strategy with Plan()
 	Soldiers    []*Unit
 	General     *Unit
-	Enemies     []*Unit // the enemies the army percieves. By default, the army is hunting Enemies[0], nil while it has none and is exploring
-	Target      *Unit
-	Known       KnownMap // terrain pooled from every Coordinated soldier's sightings
+	Sightings   map[*Unit]Sighting // what the army remembers of each enemy seen; the *Unit is only a key, never read live
+	Target      *Unit              // the enemy the army hunts, always one of Sightings (nil while it has none and is exploring)
+	Known       KnownMap           // terrain pooled from every Coordinated soldier's sightings
 
-	clock                   int                  // turns elapsed, used to timestamp sightings
-	lastSeen                map[geometry.Pos]int // turn each known tile was last seen by a soldier
-	targetInSight           bool                 // whether any soldier sees Enemy this turn
-	lastKnownTargetPosition geometry.Pos         // where Enemy was last seen
-	goal                    geometry.Pos         // where the army heads this turn while advancing
-	hasGoal                 bool
+	clock    int                  // turns elapsed, used to timestamp sightings
+	lastSeen map[geometry.Pos]int // turn each known tile was last seen by a soldier
+	goal     geometry.Pos         // where the army heads this turn while advancing
+	hasGoal  bool
 }
 
 // NewArmy creates an army led by general, who is also its first soldier.
@@ -91,6 +97,7 @@ func NewArmy(general *Unit) *Army {
 		Strategy:   S0Individual, //Default strategy is S0
 		Soldiers:   soldiers,
 		General:    general,
+		Sightings:  make(map[*Unit]Sighting),
 		Known:      make(KnownMap),
 		lastSeen:   make(map[geometry.Pos]int),
 	}
@@ -98,12 +105,10 @@ func NewArmy(general *Unit) *Army {
 
 // region Communication
 // BeginTurn starts a new turn of the army's shared awareness: it advances
-// the clock used to timestamp sightings and forgets whether the target was
-// in sight, since that has to be confirmed again this turn. Call it before
-// any Perceive of the turn.
+// the clock used to timestamp sightings, so a Sighting stamped with the new
+// clock means "seen this turn". Call it before any Perceive of the turn.
 func (a *Army) BeginTurn() {
 	a.clock++
-	a.targetInSight = false
 }
 
 // UpdateUnitDeathStatus update the inner list of the army, to remove
@@ -128,15 +133,12 @@ func (a *Army) UpdateUnitDeathStatus() {
 		}
 	}
 
-	//update enemiesDeathStatus
-	enemiesDeath := make([]*Unit, 0)
-	for _, u := range a.Enemies {
-		if !u.Alive {
-			enemiesDeath = append(enemiesDeath, u)
+	//forget dead enemies (a shortcut: a dead unit leaves the map, so its death
+	//is treated as known even when no soldier saw it happen)
+	for enemy := range a.Sightings {
+		if !enemy.Alive {
+			delete(a.Sightings, enemy)
 		}
-	}
-	for _, u := range enemiesDeath {
-		utils.DeleteFromSlice(&a.Enemies, u)
 	}
 
 	//If target is dead, put it to nil
@@ -151,33 +153,66 @@ func (a *Army) IsActive() bool {
 	return len(a.Soldiers) >= 2
 }
 
-// Perceive lets one soldier's sightings feed the army's shared awareness:
-// if the army has no target yet, the first enemy any soldier spots becomes
-// it; and whenever a soldier sees the target, the army knows it's in sight
-// and records where it is. Call this once per soldier per turn, after
+// Perceive lets one soldier's sightings feed the army's shared memory of the
+// enemy: every enemy in targets gets its Sighting updated with where it is
+// now, its life points and type, stamped with this turn. It records only -
+// choosing a target is up to each strategy's plan. Armies that don't share
+// intel (S0) record nothing. Call this once per soldier per turn, after
 // BeginTurn and before any soldier decides its action - that ordering is
 // what makes it safe for every soldier's concurrent Decide call to read the
 // army's state afterwards without a race.
 func (a *Army) Perceive(targets []*Unit) {
+	if !a.SharesIntel() {
+		return
+	}
 	for _, t := range targets {
 		if t.Allegiance == a.Allegiance {
 			continue
 		}
-		if !utils.Contains(a.Enemies, t) {
-			a.Enemies = append(a.Enemies, t)
-			//If the new enemy is closer to general, it becomes the new target
-			if nearestEnemy(a.General, a.Enemies) == t {
-				a.Target = t
-			}
-		}
-		if a.Target == nil { //If the target is dead, for example the first enemy seen is the default target
-			a.Target = t
-		}
-		if t == a.Target {
-			a.targetInSight = true
-			a.lastKnownTargetPosition = t.Position
+		a.Sightings[t] = Sighting{
+			Position:   t.Position,
+			Turn:       a.clock,
+			LifePoints: t.LifePoints,
+			UnitType:   t.UnitType,
 		}
 	}
+}
+
+// forgetVanished drops every sighting whose spot a soldier has reached
+// (within ArrivalRadius) without the enemy being seen this turn: it's no
+// longer there, and the army has no idea where it went.
+func (a *Army) forgetVanished() {
+	for enemy, s := range a.Sightings {
+		if s.Turn < a.clock && a.anySoldierWithin(s.Position, ArrivalRadius) {
+			delete(a.Sightings, enemy)
+		}
+	}
+}
+
+// inSight reports whether enemy was seen by a soldier this turn.
+func (a *Army) inSight(enemy *Unit) bool {
+	s, known := a.Sightings[enemy]
+	return known && s.Turn == a.clock
+}
+
+// nearestSighting returns the remembered enemy whose last known position is
+// closest to from, or nil if the army remembers none. Ties go to the most
+// recent sighting, then to the lowest position (Y, then X): map iteration
+// order is random in Go, and the choice has to be reproducible.
+func (a *Army) nearestSighting(from geometry.Pos) *Unit {
+	var nearest *Unit
+	var best Sighting
+	bestDist := 0
+	for enemy, s := range a.Sightings {
+		d := geometry.ManhattanDistance(from, s.Position)
+		if nearest == nil || d < bestDist ||
+			(d == bestDist && (s.Turn > best.Turn ||
+				(s.Turn == best.Turn && (s.Position.Y < best.Position.Y ||
+					(s.Position.Y == best.Position.Y && s.Position.X < best.Position.X))))) {
+			nearest, best, bestDist = enemy, s, d
+		}
+	}
+	return nearest
 }
 
 // region Tests
@@ -199,33 +234,26 @@ func (a *Army) SharesIntel() bool {
 func (a *Army) Plan(size int) {
 	switch a.Strategy {
 	case S0Individual:
-		//TO-DO : Planning
-		break
+		a.defaultStrategyPlan(size) //TO-DO : s0StrategyPlan
 	case S1SharedIntel:
-		//TO-DO : Planning
-		break
+		a.defaultStrategyPlan(size) //TO-DO : s1StrategyPlan
 	case S2FocusFire:
-		//TO-DO : Planning
-		break
+		a.defaultStrategyPlan(size) //TO-DO : s2StrategyPlan
 	case S3Cohesion:
-		//TO-DO : Planning
-		break
+		a.defaultStrategyPlan(size) //TO-DO : s3StrategyPlan
 	default:
 		a.defaultStrategyPlan(size)
 	}
 }
 
-// resolveGoal decides where the army heads this turn: the target itself
-// while it's in sight, otherwise the spot where it was last seen. If a
-// soldier reaches that spot and the target still isn't in sight, the army
-// gives up on it and explores until it spots a new one. size is the width of
-// the battlefield, needed to know where unexplored ground can be.
+// resolveGoal decides where the army heads this turn: the target's last
+// known position (where it is now if it's in sight), or unexplored ground
+// while the army has no target. Losing track of a target is handled before,
+// by forgetVanished. size is the width of the battlefield, needed to know
+// where unexplored ground can be.
 func (a *Army) resolveGoal(size int) {
-	if a.Target != nil && !a.targetInSight && a.anySoldierWithin(a.lastKnownTargetPosition, ArrivalRadius) {
-		a.Target = nil // reached where it was last seen and it's gone: lost track of it
-	}
 	if a.Target != nil {
-		a.goal, a.hasGoal = a.lastKnownTargetPosition, true
+		a.goal, a.hasGoal = a.Sightings[a.Target].Position, true
 		return
 	}
 	a.goal, a.hasGoal = a.explorationGoal(size)
@@ -267,13 +295,17 @@ func (a *Army) explorationGoal(size int) (geometry.Pos, bool) {
 		return best, true
 	}
 
+	// Ties on age and distance go to the lowest position (Y, then X): map
+	// iteration order is random in Go, and the choice has to be reproducible.
 	oldest := 0
 	for p, passable := range a.Known {
 		if !passable {
 			continue
 		}
 		seen, d := a.lastSeen[p], geometry.ManhattanDistance(from, p)
-		if !found || seen < oldest || (seen == oldest && d < bestDist) {
+		if !found || seen < oldest ||
+			(seen == oldest && (d < bestDist ||
+				(d == bestDist && (p.Y < best.Y || (p.Y == best.Y && p.X < best.X))))) {
 			best, bestDist, oldest, found = p, d, seen, true
 		}
 	}
@@ -297,10 +329,18 @@ func (a *Army) bordersKnownGround(p geometry.Pos) bool {
 
 // region Strategy
 
-// defaultStrategyPlan is the Default strategy's per-turn planning: it only
-// works out where the army heads this turn. It never leaves PlanDefault -
-// armies spawn already grouped, so it has no use for a regroup.
+// defaultStrategyPlan is the Default strategy's per-turn planning: it
+// forgets enemies that vanished from where they were last seen, keeps
+// hunting its target while it still remembers it (otherwise picks the
+// remembered enemy closest to the general), then works out where the army
+// heads this turn. It never leaves PlanDefault - armies spawn already
+// grouped, so it has no use for a regroup.
 func (a *Army) defaultStrategyPlan(size int) {
+	a.forgetVanished()
+	_, known := a.Sightings[a.Target]
+	if !known {
+		a.Target = a.nearestSighting(a.General.Position)
+	}
 	a.resolveGoal(size)
 }
 
