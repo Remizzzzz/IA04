@@ -147,12 +147,6 @@ func (a *Army) UpdateUnitDeathStatus() {
 	}
 }
 
-// IsActive reports whether the army has at least one soldier besides its
-// general, i.e. whether there's actually anyone to coordinate.
-func (a *Army) IsActive() bool {
-	return len(a.Soldiers) >= 2
-}
-
 // Perceive lets one soldier's sightings feed the army's shared memory of the
 // enemy: every enemy in targets gets its Sighting updated with where it is
 // now, its life points and type, stamped with this turn. It records only -
@@ -256,7 +250,7 @@ func (a *Army) resolveGoal(size int) {
 		a.goal, a.hasGoal = a.Sightings[a.Target].Position, true
 		return
 	}
-	a.goal, a.hasGoal = a.explorationGoal(size)
+	a.goal, a.hasGoal = explorationGoal(a.Known, a.lastSeen, a.General.Position, size, a.clock)
 }
 
 func (a *Army) anySoldierWithin(p geometry.Pos, radius int) bool {
@@ -269,13 +263,17 @@ func (a *Army) anySoldierWithin(p geometry.Pos, radius int) bool {
 }
 
 // Made by Claude :
-// explorationGoal picks where to look for a new target: the unexplored tile
-// bordering known ground that's closest to the general, or once everything
-// reachable has been seen, the known tile seen longest ago (a patrol, since
-// enemies move around and a tile seen long ago may hide one now). Returns
-// false if every known tile is in sight right now, leaving nothing to check.
-func (a *Army) explorationGoal(size int) (geometry.Pos, bool) {
-	from := a.General.Position
+// explorationGoal picks where to look for a new target, from a terrain
+// memory (known, and lastSeen: the turn each known tile was last seen) and a
+// starting point from: the unexplored tile bordering known ground that's
+// closest to from, or once everything reachable has been seen, the known
+// tile seen longest ago (a patrol, since enemies move around and a tile seen
+// long ago may hide one now). Returns false if every known tile was seen on
+// turn clock (the current one), leaving nothing to check. It works on any
+// memory: an army's shared one (from = its general) or a single unit's own
+// (from = the unit), for a unit exploring on its own. size is the width of
+// the (square) battlefield.
+func explorationGoal(known KnownMap, lastSeen map[geometry.Pos]int, from geometry.Pos, size, clock int) (geometry.Pos, bool) {
 	var best geometry.Pos
 	bestDist := 0
 	found := false
@@ -283,7 +281,7 @@ func (a *Army) explorationGoal(size int) (geometry.Pos, bool) {
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
 			p := geometry.Pos{X: x, Y: y}
-			if _, seen := a.Known[p]; seen || !a.bordersKnownGround(p) {
+			if _, seen := known[p]; seen || !bordersKnownGround(known, p) {
 				continue
 			}
 			if d := geometry.ManhattanDistance(from, p); !found || d < bestDist {
@@ -298,29 +296,30 @@ func (a *Army) explorationGoal(size int) (geometry.Pos, bool) {
 	// Ties on age and distance go to the lowest position (Y, then X): map
 	// iteration order is random in Go, and the choice has to be reproducible.
 	oldest := 0
-	for p, passable := range a.Known {
+	for p, passable := range known {
 		if !passable {
 			continue
 		}
-		seen, d := a.lastSeen[p], geometry.ManhattanDistance(from, p)
+		seen, d := lastSeen[p], geometry.ManhattanDistance(from, p)
 		if !found || seen < oldest ||
 			(seen == oldest && (d < bestDist ||
 				(d == bestDist && (p.Y < best.Y || (p.Y == best.Y && p.X < best.X))))) {
 			best, bestDist, oldest, found = p, d, seen, true
 		}
 	}
-	if !found || oldest == a.clock {
+	if !found || oldest == clock {
 		return geometry.Pos{}, false
 	}
 	return best, true
 }
 
 // Made by Claude :
-// bordersKnownGround reports whether p has a known passable neighbor, i.e.
-// whether the army could walk up to it to see what's there.
-func (a *Army) bordersKnownGround(p geometry.Pos) bool {
+// bordersKnownGround reports whether p has a passable neighbor in known,
+// i.e. whether whoever owns that memory could walk up to p to see what's
+// there.
+func bordersKnownGround(known KnownMap, p geometry.Pos) bool {
 	for _, d := range [...]geometry.Pos{{X: 1}, {X: -1}, {Y: 1}, {Y: -1}} {
-		if a.Known[geometry.Pos{X: p.X + d.X, Y: p.Y + d.Y}] {
+		if known[geometry.Pos{X: p.X + d.X, Y: p.Y + d.Y}] {
 			return true
 		}
 	}
@@ -386,6 +385,10 @@ func (a *Army) shootAction(u *Unit, targets []*Unit) (Action, bool) {
 		}
 		if fallback == nil {
 			fallback = t
+		} else {
+			if geometry.EuclidianDistance(u.Position, t.Position) < geometry.EuclidianDistance(u.Position, fallback.Position) {
+				fallback = t
+			}
 		}
 	}
 	if fallback != nil {

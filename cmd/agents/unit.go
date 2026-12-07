@@ -80,13 +80,14 @@ type Unit struct {
 	Position    geometry.Pos
 	Strategy    Strategy
 	VisionRange int
-	Vision      []geometry.Pos // tiles seen as of the last Order received
-	Known       KnownMap       // terrain this unit has seen itself, accumulated turn after turn
-	Allegiance  int            // units with the same allegiance recognize each other as allies
-	Army        *Army          // the army this unit belongs to, set by World on spawn
-	Alive       bool           //When it's dead, the unit should notify its army
-	Orders      chan Order     // World -> Unit, sent at the start of each turn
-	Actions     chan Action    // Unit -> World, the action chosen for this turn
+	Vision      []geometry.Pos       // tiles seen as of the last Order received
+	Known       KnownMap             // terrain this unit has seen itself, accumulated turn after turn
+	lastSeen    map[geometry.Pos]int // turn (its army's clock) each tile of Known was last seen by this unit (used to make an unit "patrol", return on tiles it has not seen for a while)
+	Allegiance  int                  // units with the same allegiance recognize each other as allies
+	Army        *Army                // the army this unit belongs to, set by World on spawn
+	Alive       bool                 //When it's dead, the unit should notify its army
+	Orders      chan Order           // World -> Unit, sent at the start of each turn
+	Actions     chan Action          // Unit -> World, the action chosen for this turn
 
 	//Combat properties
 	LifePoints     int
@@ -139,6 +140,7 @@ func NewUnit(strategy Strategy, allegiance int, unitType UnitType) *Unit {
 		ShootingDamage: shootingDamage,
 		LifePoints:     LP,
 		Known:          make(KnownMap),
+		lastSeen:       make(map[geometry.Pos]int),
 		Allegiance:     allegiance,
 		Alive:          true,
 		Orders:         make(chan Order),
@@ -148,12 +150,17 @@ func NewUnit(strategy Strategy, allegiance int, unitType UnitType) *Unit {
 
 // Made by Claude :
 // Remember records that tile p was seen and whether it's passable, in the
-// unit's own memory and, for a Coordinated unit, in its army's shared memory
-// too - pooled intel is part of what coordinating buys. World calls this
-// sequentially before any unit decides, so it never races with the reads
-// done while deciding.
+// unit's own memory (stamped with its army's clock, so a unit exploring on
+// its own can tell which tiles it saw longest ago) and, for a Coordinated
+// unit whose army shares intel, in its army's shared memory too - pooled
+// intel is part of what coordinating buys. World calls this sequentially
+// before any unit decides, so it never races with the reads done while
+// deciding.
 func (u *Unit) Remember(p geometry.Pos, passable bool) {
 	u.Known[p] = passable
+	if u.Army != nil {
+		u.lastSeen[p] = u.Army.clock
+	}
 	if u.Strategy == Coordinated && u.Army != nil && u.Army.SharesIntel() {
 		u.Army.Known[p] = passable
 		u.Army.lastSeen[p] = u.Army.clock
