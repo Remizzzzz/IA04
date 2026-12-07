@@ -5,6 +5,37 @@ import (
 	"soldier/cmd/geometry"
 )
 
+// S0 makes no macro plan for the army, each unit act individually
+func (a *Army) s0StrategyPlan() {
+	if a.Target != nil {
+		a.Target = nil
+	}
+}
+
+// S1 makes no macro plan for the army, each unit act individually,
+// but with shared vision, so we must forget the enemies the army
+// does not see anymore
+func (a *Army) s1StrategyPlan() {
+	a.forgetVanished()
+	a.Target = nil
+}
+
+// s2StrategyPlan :
+// forgets enemies that vanished from where they were last seen,
+// keeps hunting its target while it still remembers it (otherwise picks the
+// remembered enemy closest to the general)
+// then works out where the army heads this turn.
+// It never leaves PlanDefault - armies spawn already
+// grouped, so it has no use for a regroup.
+func (a *Army) s2StrategyPlan() {
+	a.forgetVanished()
+	_, known := a.Sightings[a.Target]
+	if !known {
+		a.Target = a.choseTarget(ClosestToGeneral)
+	}
+	a.resolveGoal(a.mapSize)
+}
+
 // Plan lets the army's strategy update CurrentPlan (and anything else it
 // plans at army level) for this turn, by calling the matching
 // <name>StrategyPlan. World calls it once per army per turn, after every
@@ -19,13 +50,13 @@ func (a *Army) Plan(size int) {
 	case S0Individual:
 		a.s0StrategyPlan()
 	case S1SharedIntel:
-		a.defaultStrategyPlan(size) //TO-DO : s1StrategyPlan
+		a.s1StrategyPlan()
 	case S2FocusFire:
-		a.defaultStrategyPlan(size) //TO-DO : s2StrategyPlan
+		a.s2StrategyPlan()
 	case S3Cohesion:
-		a.defaultStrategyPlan(size) //TO-DO : s3StrategyPlan
+		a.s2StrategyPlan() //TO-DO : s3StrategyPlan
 	default:
-		a.defaultStrategyPlan(size)
+		panic("Unknown strategy")
 	}
 }
 

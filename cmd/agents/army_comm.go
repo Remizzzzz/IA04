@@ -84,12 +84,6 @@ func (a *Army) forgetVanished() {
 	}
 }
 
-// inSight reports whether enemy was seen by a soldier this turn.
-func (a *Army) inSight(enemy *Unit) bool {
-	s, known := a.Sightings[enemy]
-	return known && s.Turn == a.clock
-}
-
 // nearestSighting returns the remembered enemy whose last known position is
 // closest to from, or nil if the army remembers none. Ties go to the most
 // recent sighting, then to the lowest position (Y, then X): map iteration
@@ -109,5 +103,3 @@ func (a *Army) nearestSighting(from geometry.Pos) *Unit {
 	}
 	return nearest
 }
-
-// endregion Communication

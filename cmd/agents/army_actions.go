@@ -8,8 +8,10 @@ func (a *Army) Decide(u *Unit, reachable []geometry.Pos, targets []*Unit, distan
 	switch a.Strategy {
 	case S0Individual:
 		return a.s0Strategy(u, reachable, targets, distance)
+	case S1SharedIntel:
+		return a.s1Strategy(u, reachable, targets, distance)
 	default:
-		return a.defaultStrategy(u, reachable, targets, distance)
+		return a.s2Strategy(u, reachable, targets, distance)
 	}
 }
 

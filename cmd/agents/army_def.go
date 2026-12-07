@@ -10,6 +10,16 @@ import (
 // position for the army to consider it has checked that spot.
 const ArrivalRadius = 1
 
+type TargetingCriteria int
+
+const (
+	ClosestToGeneral TargetingCriteria = iota
+	LowestHP
+	LastSeenTypeTank
+	LastSeenTypeInfantry
+	LastSeenTypeSniper
+)
+
 // ArmyStrategy identifies which collective policy an Army uses to pick its
 // soldiers' actions (see Army.Decide). Distinct from the per-unit Strategy,
 // which only decides whether a unit defers to its army at all.
@@ -129,4 +139,10 @@ func bordersKnownGround(known KnownMap, p geometry.Pos) bool {
 		}
 	}
 	return false
+}
+
+// inSight reports whether enemy was seen by a soldier this turn.
+func (a *Army) inSight(enemy *Unit) bool {
+	s, known := a.Sightings[enemy]
+	return known && s.Turn == a.clock
 }
