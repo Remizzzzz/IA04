@@ -86,10 +86,12 @@ type Army struct {
 	lastSeen map[geometry.Pos]int // turn each known tile was last seen by a soldier
 	goal     geometry.Pos         // where the army heads this turn while advancing
 	hasGoal  bool
+
+	mapSize int //Size of the map, used in explorationGoal, so that unit don't want to explore outside the map
 }
 
 // NewArmy creates an army led by general, who is also its first soldier.
-func NewArmy(general *Unit) *Army {
+func NewArmy(general *Unit, mSize int) *Army {
 	soldiers := make([]*Unit, 0)
 	soldiers = append(soldiers, general)
 	return &Army{
@@ -100,6 +102,7 @@ func NewArmy(general *Unit) *Army {
 		Sightings:  make(map[*Unit]Sighting),
 		Known:      make(KnownMap),
 		lastSeen:   make(map[geometry.Pos]int),
+		mapSize:    mSize,
 	}
 }
 
@@ -228,7 +231,7 @@ func (a *Army) SharesIntel() bool {
 func (a *Army) Plan(size int) {
 	switch a.Strategy {
 	case S0Individual:
-		a.defaultStrategyPlan(size) //TO-DO : s0StrategyPlan
+		a.s0StrategyPlan()
 	case S1SharedIntel:
 		a.defaultStrategyPlan(size) //TO-DO : s1StrategyPlan
 	case S2FocusFire:
@@ -358,10 +361,40 @@ func (a *Army) defaultStrategy(u *Unit, reachable []geometry.Pos, targets []*Uni
 	return moveToward(u, reachable, a.goal, distance)
 }
 
+// S0 makes no macro plan for the army, each unit act individually
+func (a *Army) s0StrategyPlan() {
+	if a.Target != nil {
+		a.Target = nil
+	}
+}
+
+// If unit can shoot, it shoots,
+// If unit can't shoot, but see an enemy, it goes towards the enemy
+// Else, unit chose to explore the map, to increase its knowledge of the field
+func (a *Army) s0Strategy(u *Unit, reachable []geometry.Pos, targets []*Unit, distance DistanceFunc) Action {
+	shootingAction, canShoot := a.shootAction(u, targets)
+	if canShoot {
+		return shootingAction
+	}
+	enemy := nearestEnemy(u, targets)
+	if enemy != nil {
+		return moveToward(u, reachable, enemy.Position, distance)
+	}
+	exploringGoal, canExplore := explorationGoal(u.Known, u.lastSeen, u.Position, a.mapSize, a.clock)
+	if !canExplore {
+		return Action{Kind: Stay}
+	}
+	return moveToward(u, reachable, exploringGoal, distance)
+}
+
+//region Actions
+
 // Decide returns the Action u should take this turn, delegating to the
 // policy selected by a.Strategy (which reads CurrentPlan, set by Plan).
 func (a *Army) Decide(u *Unit, reachable []geometry.Pos, targets []*Unit, distance DistanceFunc) Action {
 	switch a.Strategy {
+	case S0Individual:
+		return a.s0Strategy(u, reachable, targets, distance)
 	default:
 		return a.defaultStrategy(u, reachable, targets, distance)
 	}

@@ -40,7 +40,7 @@ func RandCase(probabilitY int) Tile {
 // Turn), which is what lets World hold *agents.Unit references without
 // agents importing world back.
 type World struct {
-	Grid      [][]Tile // indexed Grid[y][x]: row first, then column (see geometry.Pos)
+	Grid      [][]Tile        // indexed Grid[y][x]: row first, then column (see geometry.Pos)
 	Printable map[Tile]string // text representation of each Tile, used by PrintWorld
 	FreeTiles []geometry.Pos  // tiles that were free at world creation time (used to spawn units)
 	Units     []*agents.Unit  // every unit currently in the world
@@ -175,7 +175,7 @@ func (w *World) enlist(u *agents.Unit) {
 			return
 		}
 	}
-	army := agents.NewArmy(u)
+	army := agents.NewArmy(u, w.MapCfg.Size)
 	u.Army = army
 	w.Armies = append(w.Armies, army)
 }
