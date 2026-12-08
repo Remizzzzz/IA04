@@ -26,3 +26,13 @@ Le backend est écrit en Go. Un client léger web ou lourd (ebiten) affiche la c
 |**Exposant de concentration p**, ajusté sur les courbes d'effectifs : dA/dt = −β·Bᵖ|0 ≈ duels (loi linéaire), 1 ≈ tirs concentrés (loi carrée)|
 |**Tirs gaspillés** (sur une cible déjà condamnée) et **munitions consommées**|Coût de la coordination et rôle du ravitaillement|
 |**Durée du combat**|Rapidité de la décision selon la stratégie|
+
+## Lancer une partie
+
+```
+go run ./cmd/main --seed 42 --size 10 --obstacles 30 --strategies S0,S3
+```
+
+Tous les flags sont optionnels (`go run ./cmd/main --help` pour la liste). La graine utilisée est toujours affichée : la relancer avec `--seed` rejoue exactement la même partie.
+
+> **À faire (?) : paramètres de partie.** Quand les paramètres vont se multiplier (budget, tableau des valeurs par sous-type, `MaxTurns`, seuil de déroute…), les regrouper dans un paquet `cmd/config`, avec leurs valeurs par défaut. Pour modifier une partie, on ne toucherait qu'à ce paquet. Les flags restent dans `cmd/main/flags.go` et ne font que remplir cette config ; le mode headless pourra créer une config par partie.

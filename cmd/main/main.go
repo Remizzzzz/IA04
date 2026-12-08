@@ -2,31 +2,29 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"soldier/cmd/agents"
 	"soldier/cmd/geometry"
 	"soldier/cmd/sim"
 	"soldier/cmd/world"
-	"time"
 )
 
+// Run with "go run ./cmd/main --help" to see every option (see flags.go).
 func main() {
-	sizeOfMap := 10                       // grid is sizeOfMap x sizeOfMap tiles
-	obstacleFrequency := 30               // percentage chance for a tile to be an obstacle
-	symmetry := geometry.VerticalSymmetry //No symmetry in the map
-	seed := time.Now().UnixNano()         // TODO (step 2): replace with the --seed N flag
-	cfg := world.MapConfig{Size: sizeOfMap, ObstacleFrequency: obstacleFrequency, Symmetry: symmetry, Seed: seed}
-	fmt.Printf("Graine : %d\n", seed) // print it so this exact game can be replayed
-	// Previous simulation modes: disable the composition call below before restoring these lines.
-	// soldiersPerArmy := 3 // includes the general
-	// numberOfArmies := 2
-	// random := true
-	// if random {
-	// 	sim.SimulateRandomWorld(cfg, 8)
-	// } else {
-	// 	sim.SimulateArmyWorld(numberOfArmies, soldiersPerArmy, cfg)
-	// }
+	opts, err := readOptions()
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+
+	cfg := world.MapConfig{
+		Size:              opts.size,
+		ObstacleFrequency: opts.obstacles,
+		Symmetry:          geometry.VerticalSymmetry, // mirrored map, so both armies get the same start
+		Seed:              opts.seed,
+	}
+	fmt.Printf("Graine : %d\n", opts.seed) // print it so this exact game can be replayed
 
 	composition := []agents.UnitType{agents.Tank, agents.Infantry, agents.Infantry, agents.Sniper} // composition[0] is each army's general
-	strategies := []agents.ArmyStrategy{agents.S2FocusFire, agents.S2FocusFire}
-	sim.SimulateArmyWorldWithComposition(cfg, 2, composition, strategies)
+	sim.SimulateArmyWorldWithComposition(cfg, len(opts.strategies), composition, opts.strategies)
 }
