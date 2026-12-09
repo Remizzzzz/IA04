@@ -2,8 +2,6 @@ package world
 
 import "soldier/cmd/agents"
 
-const MaxTurns = 200 //à choisir
-
 type Result struct {
 	Finished    bool
 	Winner      *agents.Army
@@ -13,10 +11,10 @@ type Result struct {
 func (w *World) CheckResult() Result {
 	switch {
 	case len(w.Armies) == 0:
-		return Result{Finished: true, Description: "match nul : les deux armées sont éliminées"}
+		return Result{Finished: true, Description: "match nul : toutes les armées sont éliminées"}
 	case len(w.Armies) == 1:
 		return Result{Finished: true, Winner: w.Armies[0], Description: "victoire par élimination"}
-	case w.TurnCount >= MaxTurns:
+	case w.TurnCount >= w.MaxTurns:
 		return Result{Finished: true, Description: "match nul : limite de tours atteinte"}
 	}
 	return Result{}

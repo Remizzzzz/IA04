@@ -26,3 +26,23 @@ Le backend est écrit en Go. Un client léger web ou lourd (ebiten) affiche la c
 |**Exposant de concentration p**, ajusté sur les courbes d'effectifs : dA/dt = −β·Bᵖ|0 ≈ duels (loi linéaire), 1 ≈ tirs concentrés (loi carrée)|
 |**Tirs gaspillés** (sur une cible déjà condamnée) et **munitions consommées**|Coût de la coordination et rôle du ravitaillement|
 |**Durée du combat**|Rapidité de la décision selon la stratégie|
+
+## Lancer une partie
+
+```
+go run ./cmd/main --seed 42 --size 10 --obstacles 30 --symmetry vertical --strategies S0,S3
+```
+
+- `--seed` : graine de la partie (0 ou absent = aléatoire). Elle est toujours affichée : la relancer rejoue exactement la même partie.
+- `--size` : la carte fait size × size cases, 8 minimum (défaut 10).
+- `--obstacles` : pourcentage de cases obstacles, de 0 à 40 (défaut 30).
+- `--symmetry` : `vertical` ou `horizontal` → 2 armées ; `double` → carte en 4 quarts identiques, de 2 à 4 armées (défaut `vertical`).
+- `--strategies` : une stratégie par armée, parmi S0, S1, S2, S3 (défaut `S2,S2`). Ex. avec 4 armées : `--symmetry double --strategies S0,S1,S2,S3`.
+- `--headless` : joue sans affichage et n'affiche que le résultat.
+- `--games` : nombre de parties avec `--headless` (défaut 1), jouées en parallèle avec les graines seed, seed+1… Affiche un résumé (victoires par armée, matchs nuls, tours en moyenne). Ex. : `--headless --games 200 --strategies S0,S3`.
+
+Tous les flags sont optionnels (`go run ./cmd/main --help` pour la liste).
+
+### Paramètres de partie
+
+Tous les paramètres d'une partie (carte, stratégies, composition des armées, nombre maximal de tours) sont dans `cmd/config`, avec leurs valeurs par défaut (`config.Default()`). Les flags ne font que modifier cette config.
