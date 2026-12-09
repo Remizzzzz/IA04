@@ -30,9 +30,19 @@ Le backend est écrit en Go. Un client léger web ou lourd (ebiten) affiche la c
 ## Lancer une partie
 
 ```
-go run ./cmd/main --seed 42 --size 10 --obstacles 30 --strategies S0,S3
+go run ./cmd/main --seed 42 --size 10 --obstacles 30 --symmetry vertical --strategies S0,S3
 ```
 
-Tous les flags sont optionnels (`go run ./cmd/main --help` pour la liste). La graine utilisée est toujours affichée : la relancer avec `--seed` rejoue exactement la même partie.
+- `--seed` : graine de la partie (0 ou absent = aléatoire). Elle est toujours affichée : la relancer rejoue exactement la même partie.
+- `--size` : la carte fait size × size cases, 8 minimum (défaut 10).
+- `--obstacles` : pourcentage de cases obstacles, de 0 à 40 (défaut 30).
+- `--symmetry` : `vertical` ou `horizontal` → 2 armées ; `double` → carte en 4 quarts identiques, de 2 à 4 armées (défaut `vertical`).
+- `--strategies` : une stratégie par armée, parmi S0, S1, S2, S3 (défaut `S2,S2`). Ex. avec 4 armées : `--symmetry double --strategies S0,S1,S2,S3`.
+- `--headless` : joue sans affichage et n'affiche que le résultat.
+- `--games` : nombre de parties avec `--headless` (défaut 1), jouées en parallèle avec les graines seed, seed+1… Affiche un résumé (victoires par armée, matchs nuls, tours en moyenne). Ex. : `--headless --games 200 --strategies S0,S3`.
 
-> **À faire (?) : paramètres de partie.** Quand les paramètres vont se multiplier (budget, tableau des valeurs par sous-type, `MaxTurns`, seuil de déroute…), les regrouper dans un paquet `cmd/config`, avec leurs valeurs par défaut. Pour modifier une partie, on ne toucherait qu'à ce paquet. Les flags restent dans `cmd/main/flags.go` et ne font que remplir cette config ; le mode headless pourra créer une config par partie.
+Tous les flags sont optionnels (`go run ./cmd/main --help` pour la liste).
+
+### Paramètres de partie
+
+Tous les paramètres d'une partie (carte, stratégies, composition des armées, nombre maximal de tours) sont dans `cmd/config`, avec leurs valeurs par défaut (`config.Default()`). Les flags ne font que modifier cette config.

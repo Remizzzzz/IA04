@@ -3,50 +3,98 @@ package main
 import (
 	"flag"
 	"fmt"
+	"math/rand/v2"
 	"soldier/cmd/agents"
+	"soldier/cmd/config"
+	"soldier/cmd/geometry"
 	"strings"
-	"time"
 )
 
-// options holds everything the user can set from the command line.
+const maxObstacles = 40
+const minSize = 8
+
+// options holds what the command line asks for
 type options struct {
-	seed       int64
-	size       int
-	obstacles  int
-	strategies []agents.ArmyStrategy
+	game     config.Game
+	headless bool
+	games    int // number of games to play in headless mode
 }
 
-// readOptions reads the command-line flags, checks them and returns them.
-// Without any flag, the game is the same as before (10x10 map, 30% obstacles, S2 against S2), with a random seed.
+// readOptions reads the command-line flags, checks them and returns them
+// Without any flag, the game is config.Default() with a random seed
 func readOptions() (options, error) {
+	game := config.Default()
+
 	seed := flag.Int64("seed", 0,
 		"random seed to replay a game (0 = pick one at random)")
 
-	size := flag.Int("size", 10,
-		"the map is size x size tiles")
+	size := flag.Int("size", game.Map.Size,
+		fmt.Sprintf("the map is size x size tiles (at least %d)", minSize))
 
-	obstacles := flag.Int("obstacles", 30,
-		"percentage chance for a tile to be an obstacle (0 to 100)")
+	obstacles := flag.Int("obstacles", game.Map.ObstacleFrequency,
+		fmt.Sprintf("percentage chance for a tile to be an obstacle (0 to %d)", maxObstacles))
+
+	symmetry := flag.String("symmetry", "vertical",
+		"map symmetry: vertical or horizontal (2 armies), double (2 to 4 armies)")
 
 	strategies := flag.String("strategies", "S2,S2",
-		"strategy of each army, e.g. S0,S3 (S0, S1, S2 or S3)")
+		"strategy of each army, 2 to 4 armies, e.g. S0,S3 (S0, S1, S2 or S3)")
+
+	headless := flag.Bool("headless", false,
+		"play without display and only print the result")
+
+	games := flag.Int("games", 1,
+		"number of games to play with --headless, with seeds seed, seed+1...")
 
 	flag.Parse()
 
 	if *seed == 0 {
-		*seed = time.Now().UnixNano()
+		*seed = rand.Int64N(1_000_000) + 1 // max chosen arbitrarily
 	}
-	if *size <= 0 {
-		return options{}, fmt.Errorf("--size must be greater than 0")
+	if *size < minSize {
+		return options{}, fmt.Errorf("--size must be at least %d", minSize)
 	}
-	if *obstacles < 0 || *obstacles > 100 {
-		return options{}, fmt.Errorf("--obstacles must be between 0 and 100")
+	if *obstacles < 0 || *obstacles > maxObstacles {
+		return options{}, fmt.Errorf("--obstacles must be between 0 and %d", maxObstacles)
+	}
+	name := strings.ToLower(strings.TrimSpace(*symmetry))
+	sym, ok := symmetryNames[name]
+	if !ok {
+		return options{}, fmt.Errorf("unknown symmetry %q (use vertical, horizontal or double)", *symmetry)
 	}
 	armyStrategies, err := readStrategies(*strategies)
 	if err != nil {
 		return options{}, err
 	}
-	return options{seed: *seed, size: *size, obstacles: *obstacles, strategies: armyStrategies}, nil
+	if len(armyStrategies) > maxArmies[sym] {
+		return options{}, fmt.Errorf("--symmetry %s allows only %d armies (use --symmetry double for 3 or 4)",
+			name, maxArmies[sym])
+	}
+	if *games < 1 {
+		return options{}, fmt.Errorf("--games must be at least 1")
+	}
+	if *games > 1 && !*headless {
+		return options{}, fmt.Errorf("--games needs --headless")
+	}
+
+	game.Map.Seed = *seed
+	game.Map.Size = *size
+	game.Map.ObstacleFrequency = *obstacles
+	game.Map.Symmetry = sym
+	game.Strategies = armyStrategies
+	return options{game: game, headless: *headless, games: *games}, nil
+}
+
+var symmetryNames = map[string]geometry.Symmetry{
+	"vertical":   geometry.VerticalSymmetry,
+	"horizontal": geometry.HorizontalSymmetry,
+	"double":     geometry.DoubleSymmetry,
+}
+
+var maxArmies = map[geometry.Symmetry]int{
+	geometry.VerticalSymmetry:   2,
+	geometry.HorizontalSymmetry: 2,
+	geometry.DoubleSymmetry:     4,
 }
 
 // strategyNames maps the short names used on the command line to strategies.
@@ -57,7 +105,7 @@ var strategyNames = map[string]agents.ArmyStrategy{
 	"S3": agents.S3Cohesion,
 }
 
-// readStrategies turns a text like "S0,S3" into the list of strategies, 1 per army. The map is symmetric, so there are exactly 2 armies.
+// readStrategies turns a text like "S0,S3" into the list of strategies, 1 per army
 func readStrategies(s string) ([]agents.ArmyStrategy, error) {
 	var strategies []agents.ArmyStrategy
 	for _, name := range strings.Split(s, ",") {
@@ -68,8 +116,8 @@ func readStrategies(s string) ([]agents.ArmyStrategy, error) {
 		}
 		strategies = append(strategies, strategy)
 	}
-	if len(strategies) != 2 {
-		return nil, fmt.Errorf("--strategies needs exactly 2 strategies, one per army (e.g. S0,S3)")
+	if len(strategies) < 2 || len(strategies) > 4 {
+		return nil, fmt.Errorf("--strategies: give 1 strategy per army")
 	}
 	return strategies, nil
 }

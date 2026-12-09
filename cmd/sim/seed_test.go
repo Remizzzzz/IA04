@@ -3,6 +3,7 @@ package sim
 import (
 	"fmt"
 	"soldier/cmd/agents"
+	"soldier/cmd/config"
 	"soldier/cmd/geometry"
 	"soldier/cmd/world"
 	"testing"
@@ -12,16 +13,11 @@ import (
 // string: number of turns, winner, and position/HP of each survivor.
 // Two identical games give exactly the same fingerprint.
 func fingerprint(seed int64, strategies []agents.ArmyStrategy) string {
-	cfg := world.MapConfig{Size: 10, ObstacleFrequency: 30, Symmetry: geometry.VerticalSymmetry, Seed: seed}
-	w := world.NewWorld(cfg)
-	composition := []agents.UnitType{agents.Tank, agents.Infantry, agents.Infantry, agents.Sniper}
-	w.SpawnArmies(2, composition, strategies)
-	result := w.CheckResult()
-	for !result.Finished {
-		w.Turn()
-		result = w.CheckResult()
-	}
-	w.Stop()
+	game := config.Default()
+	game.Map.Seed = seed
+	game.Strategies = strategies
+	w := NewGame(game)
+	result := RunGame(w)
 
 	s := fmt.Sprintf("turns=%d ", w.TurnCount)
 	if result.Winner != nil {
@@ -75,5 +71,19 @@ func TestDifferentSeeds(t *testing.T) {
 	strategies := []agents.ArmyStrategy{agents.S2FocusFire, agents.S2FocusFire}
 	if fingerprint(1, strategies) == fingerprint(2, strategies) && fingerprint(3, strategies) == fingerprint(4, strategies) {
 		t.Error("seeds do not seem to change the game")
+	}
+}
+
+// Games played at the same time give the same results as games played one by one.
+func TestParallelSameAsSequential(t *testing.T) {
+	game := config.Default()
+	game.Map.Seed = 1
+	parallel := PlayGames(game, 4)
+	for i, p := range parallel {
+		one := game
+		one.Map.Seed = game.Map.Seed + int64(i)
+		if s := PlayGames(one, 1)[0]; s != p {
+			t.Errorf("seed %d: %+v in parallel, %+v alone", one.Map.Seed, p, s)
+		}
 	}
 }

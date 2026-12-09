@@ -47,6 +47,7 @@ type World struct {
 	Units     []*agents.Unit  // every unit currently in the world
 	Armies    []*agents.Army  // every army formed so far, one per distinct allegiance seen
 	TurnCount int             // nombre de tours joués depuis le début de la partie
+	MaxTurns  int             // the game is a draw after this many turns
 	MapCfg    MapConfig
 	rng       *rand.Rand // current game generator, created from MapCfg.Seed
 }
@@ -85,10 +86,9 @@ func (w *World) GetUnitAt(pos geometry.Pos) *agents.Unit {
 }
 
 // Made by Claude : (idk the color code)
-// unitColors is the palette PrintWorld cycles through for occupied tiles, by
-// the order each army first appeared in Armies (wrapping if there are more
-// armies than colors). ANSI SGR codes: 31/32/34/35/36 = red/green/blue/
-// magenta/cyan.
+// unitColors is the palette PrintWorld uses for occupied tiles, by army
+// allegiance (wrapping if there are more armies than colors). ANSI SGR codes:
+// 31/32/34/35/36 = red/green/blue/magenta/cyan.
 var unitColors = []string{"\033[31m", "\033[32m", "\033[34m", "\033[35m", "\033[36m"}
 
 const colorReset = "\033[0m"
@@ -113,15 +113,10 @@ func (w *World) PrintWorld() {
 	}
 }
 
-// colorFor returns the ANSI color code for army, picked from unitColors by
-// the order army first appeared in Armies.
+// colorFor returns the ANSI color code for army: army 1 is red, army 2 green...
+// It depends only on the allegiance, so colors don't change when an army is eliminated.
 func (w *World) colorFor(army *agents.Army) string {
-	for i, a := range w.Armies {
-		if a == army {
-			return unitColors[i%len(unitColors)]
-		}
-	}
-	return ""
+	return unitColors[(army.Allegiance-1)%len(unitColors)]
 }
 
 // Made by Claude :
