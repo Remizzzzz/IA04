@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const maxObstacles = 40
+const maxObstacles = 80
 const minSize = 8
 
 // options holds what the command line asks for
@@ -32,7 +32,7 @@ func readOptions() (options, error) {
 		fmt.Sprintf("the map is size x size tiles (at least %d)", minSize))
 
 	obstacles := flag.Int("obstacles", game.Map.ObstacleFrequency,
-		fmt.Sprintf("percentage chance for a tile to be an obstacle (0 to %d)", maxObstacles))
+		fmt.Sprintf("percentage chance for a tile to be an obstacle (0 to %d, above ~40 the map becomes narrow corridors)", maxObstacles))
 
 	symmetry := flag.String("symmetry", "vertical",
 		"map symmetry: vertical or horizontal (2 armies), double (2 to 4 armies)")

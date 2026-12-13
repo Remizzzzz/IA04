@@ -35,7 +35,7 @@ go run ./cmd/main --seed 42 --size 10 --obstacles 30 --symmetry vertical --strat
 
 - `--seed` : graine de la partie (0 ou absent = aléatoire). Elle est toujours affichée : la relancer rejoue exactement la même partie.
 - `--size` : la carte fait size × size cases, 8 minimum (défaut 10).
-- `--obstacles` : pourcentage de cases obstacles, de 0 à 40 (défaut 30).
+- `--obstacles` : pourcentage de cases obstacles, de 0 à 80 (défaut 30). Au-delà de ~40 %, la carte devient un réseau de couloirs étroits.
 - `--symmetry` : `vertical` ou `horizontal` → 2 armées ; `double` → carte en 4 quarts identiques, de 2 à 4 armées (défaut `vertical`).
 - `--strategies` : une stratégie par armée, parmi S0, S1, S2, S3 (défaut `S2,S2`). Ex. avec 4 armées : `--symmetry double --strategies S0,S1,S2,S3`.
 - `--headless` : joue sans affichage et n'affiche que le résultat.
