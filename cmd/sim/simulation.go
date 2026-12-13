@@ -2,34 +2,30 @@ package sim
 
 import (
 	"fmt"
+	"runtime"
 	"soldier/cmd/agents"
+	"soldier/cmd/config"
 	"soldier/cmd/world"
+	"sync"
 	"time"
 )
 
-// SimulateArmyWorldWithComposition creates two armies with a fixed composition.
-// Each army has one tank (the general), two infantry and one sniper. Armies
-// spawn grouped around their general and mirrored by the map's symmetry (see
-// World.SpawnArmies), so a symmetric cfg gives both sides the same start.
-// TODO: Display live counts per army and unit type. The initial-composition
-// label below stays unchanged after casualties; it is not a survivor count.
+// SimulateOnScreen plays game on screen, one turn per second.
 // TODO: Use distinct symbols for Tank, Infantry and Sniper, keeping team colors.
 // TODO: Separate army creation, display and the simulation loop; consider a
 // stop channel to terminate the loop cleanly when returning from this function.
 // TODO: Add an optional random composition with configurable min/max total (useful for the simulation later on)
 // units and min/max counts per type. Validate that these bounds are compatible
 // with each other and the available tiles; keep the fixed scenario available.
-func SimulateArmyWorldWithComposition(cfg world.MapConfig, numberOfArmies int, composition []agents.UnitType, aStrategies []agents.ArmyStrategy) {
-	w := world.NewWorld(cfg)
-
-	w.SpawnArmies(numberOfArmies, composition, aStrategies) // composition[0] (the tank) is each army's general
+func SimulateOnScreen(game config.Game) {
+	w := NewGame(game)
 
 	done := make(chan world.Result)
 	go func() {
 		for {
 			fmt.Print("\033[H\033[2J")
 			w.PrintWorld()
-			fmt.Printf("Tour %d / %d\n", w.TurnCount, world.MaxTurns)
+			fmt.Printf("Tour %d / %d\n", w.TurnCount, w.MaxTurns)
 			fmt.Println("Press Enter to end simulation.")
 			w.Turn()
 			if result := w.CheckResult(); result.Finished {
@@ -52,18 +48,102 @@ func SimulateArmyWorldWithComposition(cfg world.MapConfig, numberOfArmies int, c
 	case result := <-done:
 		fmt.Print("\033[H\033[2J")
 		w.PrintWorld()
-		printResult(result, w.TurnCount)
+		printResult(summarize(w, result))
 	case <-quit:
 		fmt.Println("Simulation interrompue.")
 	}
 }
 
-func printResult(result world.Result, turns int) {
+// NewGame creates the world of game with its armies, ready for the first turn.
+func NewGame(game config.Game) *world.World {
+	w := world.NewWorld(game.Map)
+	w.MaxTurns = game.MaxTurns
+	w.SpawnArmies(len(game.Strategies), game.Composition, game.Strategies)
+	return w
+}
+
+// RunGame plays w to the end without display.
+func RunGame(w *world.World) world.Result {
+	result := w.CheckResult()
+	for !result.Finished {
+		w.Turn()
+		result = w.CheckResult()
+	}
+	w.Stop()
+	return result
+}
+
+// GameSummary is what headless mode keeps from one game.
+type GameSummary struct {
+	Seed        int64
+	Winner      int // allegiance of the winning army, 0 for a draw
+	Description string
+	Turns       int
+	Survivors   int
+}
+
+// PlayGames plays games games without display, with seeds seed, seed+1..., in parallel.
+func PlayGames(game config.Game, games int) []GameSummary {
+	summaries := make([]GameSummary, games)
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for range min(runtime.NumCPU(), games) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				g := game
+				g.Map.Seed = game.Map.Seed + int64(i)
+				w := NewGame(g)
+				summaries[i] = summarize(w, RunGame(w))
+			}
+		}()
+	}
+	for i := range games {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	return summaries
+}
+
+// SimulateHeadless plays games without display and prints the result.
+func SimulateHeadless(game config.Game, games int) {
+	summaries := PlayGames(game, games)
+	if games == 1 {
+		printResult(summaries[0])
+		return
+	}
+
+	wins := make([]int, len(game.Strategies)+1) // wins[0] counts draws
+	turns := 0
+	for _, s := range summaries {
+		wins[s.Winner]++
+		turns += s.Turns
+	}
+	fmt.Printf("%d parties (graines %d à %d)\n", games, summaries[0].Seed, summaries[games-1].Seed)
+	for i, strategy := range game.Strategies {
+		fmt.Printf("Armée %d (%s) : %d victoires\n", i+1, strategy, wins[i+1])
+	}
+	fmt.Printf("Matchs nuls : %d\n", wins[0])
+	fmt.Printf("Tours en moyenne : %.1f\n", float64(turns)/float64(games))
+}
+
+func summarize(w *world.World, result world.Result) GameSummary {
+	s := GameSummary{Seed: w.MapCfg.Seed, Description: result.Description, Turns: w.TurnCount}
 	if result.Winner != nil {
+		s.Winner = result.Winner.Allegiance
+		s.Survivors = len(result.Winner.Soldiers)
+	}
+	return s
+}
+
+func printResult(s GameSummary) {
+	if s.Winner != 0 {
 		fmt.Printf("L'armée %d gagne (%s) en %d tours, avec %d unité(s) survivante(s) !\n",
-			result.Winner.Allegiance, result.Description, turns, len(result.Winner.Soldiers))
+			s.Winner, s.Description, s.Turns, s.Survivors)
 	} else {
-		fmt.Printf("Fin de partie après %d tours : %s\n", turns, result.Description)
+		fmt.Printf("Fin de partie après %d tours : %s\n", s.Turns, s.Description)
 	}
 }
 

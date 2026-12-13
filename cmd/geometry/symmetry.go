@@ -8,6 +8,19 @@ const (
 	DoubleSymmetry              //Map is divided in mirrored quarters
 )
 
+func (s Symmetry) String() string {
+	switch s {
+	case VerticalSymmetry:
+		return "vertical"
+	case HorizontalSymmetry:
+		return "horizontal"
+	case DoubleSymmetry:
+		return "double"
+	default:
+		return "none"
+	}
+}
+
 func (s Symmetry) Transform(p Pos, size int) []Pos {
 	mirrorX := Pos{X: p.X, Y: size - 1 - p.Y}         // Top/down
 	mirrorY := Pos{X: size - 1 - p.X, Y: p.Y}         // left/right

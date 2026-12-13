@@ -3,6 +3,7 @@ package world
 import (
 	"container/heap"
 	"fmt"
+	"math/rand"
 	"soldier/cmd/agents"
 	"soldier/cmd/geometry"
 	"soldier/cmd/utils"
@@ -19,13 +20,13 @@ const (
 
 // RandCase returns obstacle with roughly probabilitY% chance, free otherwise.
 // probabilitY must be between 0 and 100 inclusive.
-func RandCase(probabilitY int) Tile {
+func RandCase(rng *rand.Rand, probabilitY int) Tile {
 	if probabilitY > 100 {
 		panic("Invalid probabilitY (over 100%)")
 	} else if probabilitY < 0 {
 		panic("Invalid probabilitY (under 0%)")
 	}
-	choice := utils.RandInt(0, 100)
+	choice := utils.RandInt(rng, 0, 100)
 	result := choice >= probabilitY
 	if result {
 		return free
@@ -46,17 +47,20 @@ type World struct {
 	Units     []*agents.Unit  // every unit currently in the world
 	Armies    []*agents.Army  // every army formed so far, one per distinct allegiance seen
 	TurnCount int             // nombre de tours joués depuis le début de la partie
+	MaxTurns  int             // the game is a draw after this many turns
 	MapCfg    MapConfig
+	rng       *rand.Rand // current game generator, created from MapCfg.Seed
 }
 
 // NewWorld creates the world, with a map determined by its MapConfig
 func NewWorld(cfg MapConfig) *World {
-	grid, FreePos := NewMapFromConfig(cfg)
+	rng := rand.New(rand.NewSource(cfg.Seed))
+	grid, FreePos := NewMapFromConfig(cfg, rng)
 	print := make(map[Tile]string)
 	print[free] = "[ ]"
 	print[occupied] = "[X]"
 	print[obstacle] = "[O]"
-	return &World{Grid: grid, Printable: print, FreeTiles: FreePos, MapCfg: cfg}
+	return &World{Grid: grid, Printable: print, FreeTiles: FreePos, MapCfg: cfg, rng: rng}
 }
 
 // SetTile sets the tile value at pos.
@@ -82,10 +86,9 @@ func (w *World) GetUnitAt(pos geometry.Pos) *agents.Unit {
 }
 
 // Made by Claude : (idk the color code)
-// unitColors is the palette PrintWorld cycles through for occupied tiles, by
-// the order each army first appeared in Armies (wrapping if there are more
-// armies than colors). ANSI SGR codes: 31/32/34/35/36 = red/green/blue/
-// magenta/cyan.
+// unitColors is the palette PrintWorld uses for occupied tiles, by army
+// allegiance (wrapping if there are more armies than colors). ANSI SGR codes:
+// 31/32/34/35/36 = red/green/blue/magenta/cyan.
 var unitColors = []string{"\033[31m", "\033[32m", "\033[34m", "\033[35m", "\033[36m"}
 
 const colorReset = "\033[0m"
@@ -110,15 +113,10 @@ func (w *World) PrintWorld() {
 	}
 }
 
-// colorFor returns the ANSI color code for army, picked from unitColors by
-// the order army first appeared in Armies.
+// colorFor returns the ANSI color code for army: army 1 is red, army 2 green...
+// It depends only on the allegiance, so colors don't change when an army is eliminated.
 func (w *World) colorFor(army *agents.Army) string {
-	for i, a := range w.Armies {
-		if a == army {
-			return unitColors[i%len(unitColors)]
-		}
-	}
-	return ""
+	return unitColors[(army.Allegiance-1)%len(unitColors)]
 }
 
 // Made by Claude :
@@ -144,13 +142,12 @@ func (w *World) GetNeighbours(pos geometry.Pos) []geometry.Pos {
 // GetRandomPos returns a uniformly random position within the grid bounds
 // (may or may not be free).
 func (w *World) GetRandomPos() geometry.Pos {
-	return geometry.Pos{X: utils.RandInt(0, w.MapCfg.Size), Y: utils.RandInt(0, w.MapCfg.Size)}
+	return geometry.Pos{X: utils.RandInt(w.rng, 0, w.MapCfg.Size), Y: utils.RandInt(w.rng, 0, w.MapCfg.Size)}
 }
 
 // GetRandomFreePos returns a random position that is still free.
 // TODO: For larger scenarios, avoid rebuilding the available-tile slice on
 // every spawn and return an error instead of panicking when no tile remains.
-// TODO: Allow a configurable random seed to reproduce initial placements.
 func (w *World) GetRandomFreePos() geometry.Pos {
 	available := make([]geometry.Pos, 0)
 	for _, p := range w.FreeTiles {
@@ -161,7 +158,7 @@ func (w *World) GetRandomFreePos() geometry.Pos {
 	if len(available) == 0 {
 		panic("cannot spawn unit: no free tile remains")
 	}
-	return available[utils.RandInt(0, len(available))]
+	return available[utils.RandInt(w.rng, 0, len(available))]
 }
 
 // enlist finds the Army matching u's allegiance, or forms a new one with u

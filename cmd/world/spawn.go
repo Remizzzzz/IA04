@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"math/rand"
 	"soldier/cmd/agents"
 	"soldier/cmd/geometry"
 	"soldier/cmd/utils"
@@ -39,6 +40,8 @@ func (w *World) SpawnAlliedAt(strategy agents.Strategy, allegiance int, p geomet
 }
 
 func (w *World) spawn(u *agents.Unit, p geometry.Pos) *agents.Unit {
+	// Seed taken from the world's generator: units are always spawned in the same order, so each one always gets the same generator
+	u.Rng = rand.New(rand.NewSource(w.rng.Int63()))
 	u.Position = p
 	w.SetTile(p, occupied)
 	w.Units = append(w.Units, u)

@@ -300,6 +300,7 @@ L'objectif du projet est de comparer des stratégies (individualistes contre coo
 - **Métriques à enregistrer** : vainqueur et condition de victoire, nombre de tours, pertes de chaque camp (par sous-type), munitions et budget restants...
 - **Matrice des affrontements** : chaque stratégie contre chaque autre, sur N parties, pour obtenir des taux de victoire comparables. Avec le budget identique, on s'attend à un équilibre de type pierre-feuille-ciseaux entre les compositions d'armée, qu'il sera intéressant de vérifier.
 - **Export des résultats** (CSV par exemple) pour pouvoir faire des graphiques.
+- **Paramètres de partie** (`cmd/config`) : regrouper les paramètres d'une partie (carte, stratégies, composition, nombre maximal de tours) avec leurs valeurs par défaut.
 - **Modes d'exécution** (un binaire, flags) : `--headless` (parties en parallèle entre elles), `--gui`, `--seed N` dans les deux modes.
 - **Mode graphique (ebiten)** : pause, pas à pas, vitesse, réinitialisation ; unités colorées par armée avec forme par sous-type, barres de PV et de munitions, overlays (vision, carte connue de l'armée, cible concentrée, objectif), clic sur une unité pour voir son rôle et son action.
 
