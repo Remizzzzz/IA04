@@ -67,9 +67,9 @@ type Game struct {
 	paused   bool
 	speedIdx int
 	ticks    int
-	roster   []armyEntry          // every army of the game, dead ones included
-	maxHP    map[*agents.Unit]int // life points of each unit when first drawn, to size its health bar
-	header   int                  // height of the text above the grid, in pixels
+	roster   []armyEntry // every army of the game, dead ones included
+	fx       effects     // animation of the last turn's shots
+	header   int         // height of the text above the grid, in pixels
 }
 
 // Run opens the window on the settings screen, filled with game, and blocks
@@ -106,13 +106,16 @@ func (g *Game) startGame() {
 		g.openSettings()
 		return
 	}
+	// Printed in the terminal too, where it can be copied to replay the map
+	// with "go run ./cmd/main --seed <graine>".
+	fmt.Printf("Graine : %d\n", w.MapCfg.Seed)
 	g.err = ""
 	g.w = w
 	g.result = world.Result{}
 	g.stopped = false
 	g.paused = false
 	g.ticks = 0
-	g.maxHP = make(map[*agents.Unit]int)
+	g.fx = effects{}
 	g.roster = g.roster[:0]
 	for _, a := range w.Armies {
 		g.roster = append(g.roster, armyEntry{a.Allegiance, a.Strategy, len(a.Soldiers)})
@@ -202,6 +205,7 @@ func (g *Game) updatePlay() {
 	}
 	if playTurn {
 		g.w.Turn()
+		g.startEffects()
 		if r := g.w.CheckResult(); r.Finished {
 			g.result = r
 			g.stopWorld()
@@ -220,6 +224,7 @@ func (g *Game) drawPlay(screen *ebiten.Image) {
 	for _, u := range g.w.Units {
 		g.drawUnit(screen, u)
 	}
+	g.drawEffects(screen)
 	g.drawHeader(screen)
 }
 
@@ -283,17 +288,15 @@ func unitTile(team teamSprites, t agents.UnitType, frame int) int {
 // drawHealthBar draws a bar under the unit: its length is the share of
 // life points left, its color goes from green to red.
 func (g *Game) drawHealthBar(screen *ebiten.Image, u *agents.Unit, x, y int) {
-	if _, ok := g.maxHP[u]; !ok {
-		g.maxHP[u] = u.LifePoints
-	}
-	max := g.maxHP[u]
-	if max <= 0 {
+	if u.MaxLifePoints <= 0 {
 		return
 	}
 	const width, height, margin = tileSize - 8, 5, 4
 	bx, by := x+margin, y+tileSize-height-1
 	g.fillRect(screen, bx-1, by-1, width+2, height+2, color.RGBA{40, 30, 40, 255})
-	ratio := float64(u.LifePoints) / float64(max)
+	// Clamped: a unit is removed as soon as its life points reach 0, but a
+	// negative ratio would draw the bar backwards.
+	ratio := min(1, max(0, float64(u.LifePoints)/float64(u.MaxLifePoints)))
 	c := color.RGBA{90, 200, 80, 255}
 	switch {
 	case ratio <= 0.34:

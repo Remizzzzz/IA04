@@ -93,6 +93,7 @@ type Unit struct {
 
 	//Combat properties
 	LifePoints     int
+	MaxLifePoints  int // life points at creation, never changes
 	ShootingRange  int
 	ShootingDamage int
 }
@@ -141,6 +142,7 @@ func NewUnit(strategy Strategy, allegiance int, unitType UnitType) *Unit {
 		ShootingRange:  shootingRange,
 		ShootingDamage: shootingDamage,
 		LifePoints:     LP,
+		MaxLifePoints:  LP,
 		Known:          make(KnownMap),
 		lastSeen:       make(map[geometry.Pos]int),
 		Allegiance:     allegiance,
