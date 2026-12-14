@@ -29,18 +29,20 @@ var tracerColors = []color.NRGBA{
 // applied them, so the killed units are gone from World.Units: they are drawn
 // here as ghosts that fade out once the projectile reaches them.
 type effects struct {
-	shots []world.Shot
-	start int // g.frame when the turn was played
-	ticks int // length of the animation
+	shots  []world.Shot
+	facing map[geometry.Pos]bool // which way each unit faced before the turn, for the ghosts
+	start  int                   // g.frame when the turn was played
+	ticks  int                   // length of the animation
 }
 
-// startEffects starts the animation of the turn just played.
-func (g *Game) startEffects() {
+// startEffects starts the animation of the turn just played. facing is
+// which way the units faced before it (see facingAt).
+func (g *Game) startEffects(facing map[geometry.Pos]bool) {
 	ticks := effectTicks
 	if !g.paused {
 		ticks = min(ticks, ticksPerTurn[g.speedIdx])
 	}
-	g.fx = effects{shots: g.w.LastShots, start: g.frame, ticks: ticks}
+	g.fx = effects{shots: g.w.LastShots, facing: facing, start: g.frame, ticks: ticks}
 }
 
 // drawEffects draws the projectiles, then the impacts, and the ghosts of the
@@ -113,10 +115,9 @@ func (g *Game) drawGhost(screen *ebiten.Image, s world.Shot, t float32) {
 		fade = 1 - (t-travelShare)/(1-travelShare)
 	}
 	x, y := g.tilePos(s.To)
-	img := g.sprites.tile(unitTile(teamOf(s.TargetSide), s.Target, g.frame/animTicks))
+	img := g.sprites.tile(unitTile(teamOf(s.TargetSide), s.Target))
 	op := &ebiten.DrawImageOptions{}
-	op.GeoM.Scale(spriteScale, spriteScale)
-	op.GeoM.Translate(float64(x), float64(y))
+	unitGeoM(op, x, y, g.fx.facing[s.To])
 	op.ColorScale.Scale(1, 0.4+0.6*fade, 0.4+0.6*fade, 1) // redder as it fades
 	op.ColorScale.ScaleAlpha(fade)
 	screen.DrawImage(img, op)

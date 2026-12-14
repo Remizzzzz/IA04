@@ -21,7 +21,8 @@ const (
 	spriteScale = tileSize / srcTile // a 16 px sprite is drawn 3 times bigger
 	lineHeight  = 16                 // height of a DebugPrint text line
 	charWidth   = 6                  // width of a DebugPrint character
-	animTicks   = 30                 // ticks between two frames of the soldiers' idle animation
+	animTicks   = 30                 // ticks between two steps of the soldiers' idle bob
+	bobPixels   = 2                  // how high a soldier bobs
 	minWidth    = 480                // the window is never narrower, so the header text fits
 )
 
@@ -61,15 +62,16 @@ type Game struct {
 	err      string // why the last config could not be played, shown under the rows
 
 	// play screen
-	w        *world.World
-	result   world.Result
-	stopped  bool // w.Stop() was called: the goroutines of its units are gone
-	paused   bool
-	speedIdx int
-	ticks    int
-	roster   []armyEntry // every army of the game, dead ones included
-	fx       effects     // animation of the last turn's shots
-	header   int         // height of the text above the grid, in pixels
+	w          *world.World
+	result     world.Result
+	stopped    bool // w.Stop() was called: the goroutines of its units are gone
+	paused     bool
+	speedIdx   int
+	ticks      int
+	roster     []armyEntry           // every army of the game, dead ones included
+	fx         effects               // animation of the last turn's shots
+	facingLeft map[*agents.Unit]bool // units drawn mirrored (see facing.go)
+	header     int                   // height of the text above the grid, in pixels
 }
 
 // Run opens the window on the settings screen, filled with game, and blocks
@@ -116,6 +118,7 @@ func (g *Game) startGame() {
 	g.paused = false
 	g.ticks = 0
 	g.fx = effects{}
+	g.initFacing()
 	g.roster = g.roster[:0]
 	for _, a := range w.Armies {
 		g.roster = append(g.roster, armyEntry{a.Allegiance, a.Strategy, len(a.Soldiers)})
@@ -204,8 +207,10 @@ func (g *Game) updatePlay() {
 		}
 	}
 	if playTurn {
+		before, facing := g.positions(), g.facingAt()
 		g.w.Turn()
-		g.startEffects()
+		g.updateFacing(before)
+		g.startEffects(facing)
 		if r := g.w.CheckResult(); r.Finished {
 			g.result = r
 			g.stopWorld()
@@ -266,9 +271,13 @@ func (g *Game) drawUnit(screen *ebiten.Image, u *agents.Unit) {
 	if u.UnitType == agents.Sniper {
 		g.drawSprite(screen, g.sprites.tile(tileReticle), x, y, spriteScale, 0.6)
 	}
-	// Units don't all blink at once: each one starts at a different frame.
-	frame := g.frame/animTicks + u.Position.X + u.Position.Y
-	g.drawSprite(screen, g.sprites.tile(unitTile(team, u.UnitType, frame)), x, y, spriteScale, 1)
+	// Soldiers bob up and down, not all at once: each starts at a different
+	// step. Tanks stay still.
+	bob := 0
+	if u.UnitType != agents.Tank && (g.frame/animTicks+u.Position.X+u.Position.Y)%2 == 1 {
+		bob = bobPixels
+	}
+	g.drawUnitSprite(screen, g.sprites.tile(unitTile(team, u.UnitType)), x, y-bob, g.facingLeft[u], 1)
 
 	if u.Army != nil && u.Army.General == u {
 		g.drawSprite(screen, g.sprites.tile(team.flag), x+tileSize-srcTile, y, 1, 1)
@@ -276,13 +285,17 @@ func (g *Game) drawUnit(screen *ebiten.Image, u *agents.Unit) {
 	g.drawHealthBar(screen, u, x, y)
 }
 
-// unitTile is the sprite of a unit type in a team's color. Soldiers have two
-// frames: frame picks one.
-func unitTile(team teamSprites, t agents.UnitType, frame int) int {
-	if t == agents.Tank {
+// unitTile is the sprite of a unit type in a team's color: infantry and
+// snipers are the same rifleman, the sniper with a longer barrel.
+func unitTile(team teamSprites, t agents.UnitType) int {
+	switch t {
+	case agents.Tank:
 		return team.tank
+	case agents.Sniper:
+		return longRifle + team.soldier
+	default:
+		return team.soldier
 	}
-	return team.soldier[frame%2]
 }
 
 // drawHealthBar draws a bar under the unit: its length is the share of
@@ -364,6 +377,27 @@ func (g *Game) drawSprite(dst, img *ebiten.Image, x, y int, scale float64, alpha
 	op.GeoM.Translate(float64(x), float64(y))
 	op.ColorScale.ScaleAlpha(alpha)
 	dst.DrawImage(img, op)
+}
+
+// drawUnitSprite draws a unit's sprite on the tile at (x, y), mirrored when
+// the unit faces left, with the given opacity.
+func (g *Game) drawUnitSprite(dst, img *ebiten.Image, x, y int, left bool, alpha float32) {
+	op := &ebiten.DrawImageOptions{}
+	unitGeoM(op, x, y, left)
+	op.ColorScale.ScaleAlpha(alpha)
+	dst.DrawImage(img, op)
+}
+
+// unitGeoM scales a 16 px sprite to a tile at (x, y), mirrored around the
+// tile's vertical axis when left is set.
+func unitGeoM(op *ebiten.DrawImageOptions, x, y int, left bool) {
+	if left {
+		op.GeoM.Scale(-spriteScale, spriteScale)
+		op.GeoM.Translate(float64(x+tileSize), float64(y)) // the flip puts the sprite left of x: move it back
+		return
+	}
+	op.GeoM.Scale(spriteScale, spriteScale)
+	op.GeoM.Translate(float64(x), float64(y))
 }
 
 // fillRect draws a plain rectangle by scaling and tinting the 1x1 white pixel.

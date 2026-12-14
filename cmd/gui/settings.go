@@ -154,7 +154,7 @@ func (g *Game) drawPreview(screen *ebiten.Image) {
 	x := 16 + 15*charWidth
 	for i, t := range comp {
 		team := teams[0]
-		g.drawSprite(screen, g.sprites.tile(unitTile(team, t, g.frame/animTicks+i)), x+i*step, previewY, 1, 1)
+		g.drawSprite(screen, g.sprites.tile(unitTile(team, t)), x+i*step, previewY, 1, 1)
 		if i == 0 {
 			g.drawSprite(screen, g.sprites.tile(team.flag), x, previewY-10, 0.6, 1)
 		}

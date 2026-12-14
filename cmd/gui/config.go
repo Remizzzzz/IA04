@@ -132,7 +132,7 @@ func settingRows(game *config.Game) []settingRow {
 		func() string { return unitName(game.Composition[0]) },
 		func(d int) { game.Composition[0] = cycle(unitTypes, game.Composition[0], d) }})
 	for i, t := range unitTypes {
-		rows = append(rows, settingRow{"+ " + unitName(t), unitTile(teams[0], t, 0),
+		rows = append(rows, settingRow{"+ " + unitName(t), unitTile(teams[0], t),
 			func() string { return fmt.Sprint(soldiers(game.Composition)[i]) },
 			func(d int) {
 				n := soldiers(game.Composition)
