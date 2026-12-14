@@ -11,76 +11,174 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 
 	"soldier/cmd/agents"
+	"soldier/cmd/config"
 	"soldier/cmd/geometry"
 	"soldier/cmd/world"
 )
 
 const (
-	tileSize     = 48                 // pixels per grid tile
-	spriteScale  = tileSize / srcTile // a 16 px sprite is drawn 3 times bigger
-	headerHeight = 64                 // pixels reserved above the grid for the text
-	lineHeight   = 16                 // height of a DebugPrint text line
-	animTicks    = 30                 // ticks between two frames of the soldiers' idle animation
+	tileSize    = 48                 // pixels per grid tile
+	spriteScale = tileSize / srcTile // a 16 px sprite is drawn 3 times bigger
+	lineHeight  = 16                 // height of a DebugPrint text line
+	charWidth   = 6                  // width of a DebugPrint character
+	animTicks   = 30                 // ticks between two frames of the soldiers' idle animation
+	minWidth    = 480                // the window is never narrower, so the header text fits
 )
 
 // ticksPerTurn lists the speeds: ebiten runs 60 ticks per second, and one
 // world turn is played every ticksPerTurn[speedIdx] ticks.
 var ticksPerTurn = []int{120, 60, 30, 15, 6, 2}
 
+var background = color.RGBA{24, 24, 28, 255}
+
+type screen int
+
+const (
+	settingsScreen screen = iota // choosing the config
+	playScreen                   // watching the simulation
+)
+
+// armyEntry is what the header remembers of an army from the start of the
+// game, so it can still list the army once the world has removed it.
+type armyEntry struct {
+	allegiance int
+	strategy   agents.ArmyStrategy
+	units      int // units at the start
+}
+
 // Game implements ebiten.Game. Update and Draw run one after the other, never
 // at the same time, so Draw can read the world without racing with the unit
 // goroutines (they are idle once Turn has returned).
 type Game struct {
-	newWorld func() *world.World // builds a fresh world, used by start and reset
+	screen  screen
+	game    config.Game // the game to play, edited by the settings screen
+	sprites *sprites
+	pixel   *ebiten.Image // 1x1 white image, scaled and tinted to draw rectangles
+	frame   int           // ticks since the window opened, drives the animations
+
+	// settings screen
+	selected int    // index of the highlighted row
+	err      string // why the last config could not be played, shown under the rows
+
+	// play screen
 	w        *world.World
 	result   world.Result
 	stopped  bool // w.Stop() was called: the goroutines of its units are gone
 	paused   bool
 	speedIdx int
 	ticks    int
-	frame    int // ticks since the window opened, drives the animations
-	sprites  *sprites
+	roster   []armyEntry          // every army of the game, dead ones included
 	maxHP    map[*agents.Unit]int // life points of each unit when first drawn, to size its health bar
-	pixel    *ebiten.Image        // 1x1 white image, scaled and tinted to draw rectangles
+	header   int                  // height of the text above the grid, in pixels
 }
 
-// Run opens the window and blocks until it is closed. newWorld is called at
-// the start and on every reset (R key).
-func Run(newWorld func() *world.World) error {
+// Run opens the window on the settings screen, filled with game, and blocks
+// until the window is closed.
+func Run(game config.Game) error {
 	s, err := loadSprites()
 	if err != nil {
 		return err
 	}
-	g := &Game{newWorld: newWorld, speedIdx: 2, sprites: s}
+	g := &Game{game: game, sprites: s, speedIdx: 2}
 	g.pixel = ebiten.NewImage(1, 1)
 	g.pixel.Fill(color.White)
-	g.start()
+	g.openSettings()
 
-	size := len(g.w.Grid)
-	ebiten.SetWindowSize(size*tileSize, headerHeight+size*tileSize)
 	ebiten.SetWindowTitle("Soldier - simulation")
+	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
 	return ebiten.RunGame(g)
 }
 
-func (g *Game) start() {
-	g.w = g.newWorld()
+// openSettings ends the current game, if any, and shows the settings screen.
+func (g *Game) openSettings() {
+	g.stopWorld()
+	g.screen = settingsScreen
+	fitWindow(g.Layout(0, 0))
+}
+
+// startGame builds a world from the config and shows it. If the world cannot
+// be built, it stays on (or goes back to) the settings screen with the error.
+func (g *Game) startGame() {
+	g.stopWorld()
+	w, err := newWorld(g.game)
+	if err != nil {
+		g.err = "Partie impossible : " + err.Error()
+		g.openSettings()
+		return
+	}
+	g.err = ""
+	g.w = w
 	g.result = world.Result{}
 	g.stopped = false
+	g.paused = false
 	g.ticks = 0
 	g.maxHP = make(map[*agents.Unit]int)
-}
-
-func (g *Game) reset() {
-	if !g.stopped {
-		g.w.Stop() // end the goroutines of the old world (closing twice would panic)
+	g.roster = g.roster[:0]
+	for _, a := range w.Armies {
+		g.roster = append(g.roster, armyEntry{a.Allegiance, a.Strategy, len(a.Soldiers)})
 	}
-	g.start()
+	// Lines: the turn, one per army, the result and the keys.
+	g.header = (len(g.roster)+3)*lineHeight + 4
+	g.screen = playScreen
+	fitWindow(g.Layout(0, 0))
 }
 
-// Update handles the keys and plays a turn when it's time.
-// Keys: Space = pause, N = one turn, Up/Down = speed, R = reset.
+// stopWorld ends the goroutines of the current world (closing them twice
+// would panic).
+func (g *Game) stopWorld() {
+	if g.w != nil && !g.stopped {
+		g.w.Stop()
+		g.stopped = true
+	}
+}
+
+// fitWindow sizes the window to the logical screen, shrunk if needed so it
+// fits the monitor. The window stays resizable.
+func fitWindow(w, h int) {
+	mw, mh := ebiten.Monitor().Size()
+	scale := min(1, 0.9*float64(mw)/float64(w), 0.85*float64(mh)/float64(h))
+	ebiten.SetWindowSize(int(float64(w)*scale), int(float64(h)*scale))
+}
+
 func (g *Game) Update() error {
 	g.frame++
+	if g.screen == settingsScreen {
+		g.updateSettings()
+		return nil
+	}
+	g.updatePlay()
+	return nil
+}
+
+func (g *Game) Draw(screen *ebiten.Image) {
+	screen.Fill(background)
+	if g.screen == settingsScreen {
+		g.drawSettings(screen)
+		return
+	}
+	g.drawPlay(screen)
+}
+
+// Layout fixes the logical screen size: ebiten scales it to the window.
+func (g *Game) Layout(_, _ int) (int, int) {
+	if g.screen == settingsScreen {
+		return settingsWidth, settingsHeight
+	}
+	size := len(g.w.Grid)
+	return max(minWidth, size*tileSize), g.header + size*tileSize
+}
+
+// updatePlay handles the keys and plays a turn when it's time. Keys: Space =
+// pause, N = one turn, Up/Down = speed, R = new game, Escape = settings.
+func (g *Game) updatePlay() {
+	if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
+		g.openSettings()
+		return
+	}
+	if inpututil.IsKeyJustPressed(ebiten.KeyR) {
+		g.startGame()
+		return
+	}
 	if inpututil.IsKeyJustPressed(ebiten.KeySpace) {
 		g.paused = !g.paused
 	}
@@ -90,12 +188,8 @@ func (g *Game) Update() error {
 	if inpututil.IsKeyJustPressed(ebiten.KeyArrowDown) && g.speedIdx > 0 {
 		g.speedIdx--
 	}
-	if inpututil.IsKeyJustPressed(ebiten.KeyR) {
-		g.reset()
-		return nil
-	}
 	if g.result.Finished {
-		return nil
+		return
 	}
 
 	playTurn := inpututil.IsKeyJustPressed(ebiten.KeyN)
@@ -110,16 +204,13 @@ func (g *Game) Update() error {
 		g.w.Turn()
 		if r := g.w.CheckResult(); r.Finished {
 			g.result = r
-			g.w.Stop()
-			g.stopped = true
+			g.stopWorld()
 		}
 	}
-	return nil
 }
 
-// Draw renders the terrain, the units and the text.
-func (g *Game) Draw(screen *ebiten.Image) {
-	screen.Fill(color.RGBA{24, 24, 28, 255})
+// drawPlay renders the terrain, the units and the header.
+func (g *Game) drawPlay(screen *ebiten.Image) {
 	size := len(g.w.Grid)
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
@@ -132,17 +223,19 @@ func (g *Game) Draw(screen *ebiten.Image) {
 	g.drawHeader(screen)
 }
 
-// Layout fixes the logical screen size to the grid plus the header.
-func (g *Game) Layout(_, _ int) (int, int) {
-	size := len(g.w.Grid)
-	return size * tileSize, headerHeight + size*tileSize
+// tilePos is the screen position of the tile at p: the grid sits under the
+// header, centered when the window is wider than it.
+func (g *Game) tilePos(p geometry.Pos) (int, int) {
+	w, _ := g.Layout(0, 0)
+	ox := (w - len(g.w.Grid)*tileSize) / 2
+	return ox + p.X*tileSize, g.header + p.Y*tileSize
 }
 
 // drawTile draws grass, plus a tree or a mound on obstacles. The variant
 // depends only on the position, so the map doesn't flicker from one frame to
 // the next and two symmetric maps don't look identical.
 func (g *Game) drawTile(screen *ebiten.Image, p geometry.Pos) {
-	x, y := p.X*tileSize, headerHeight+p.Y*tileSize
+	x, y := g.tilePos(p)
 	h := tileHash(p)
 	grass := tileGrassPlain
 	switch {
@@ -153,9 +246,7 @@ func (g *Game) drawTile(screen *ebiten.Image, p geometry.Pos) {
 	}
 	g.drawSprite(screen, g.sprites.tile(grass), x, y, spriteScale, 1)
 
-	// The world's tile constants are private, so an obstacle is recognised as
-	// "not free, and no unit stands on it".
-	if !g.w.IsFree(p) && g.w.GetUnitAt(p) == nil {
+	if g.w.IsObstacle(p) {
 		decor := []int{tileTree, tileTrees, tileMound}[(h/10)%3]
 		g.drawSprite(screen, g.sprites.tile(decor), x, y, spriteScale, 1)
 	}
@@ -164,27 +255,29 @@ func (g *Game) drawTile(screen *ebiten.Image, p geometry.Pos) {
 // drawUnit draws the sprite of the unit in its army's color, with a reticle
 // behind snipers, a flag on the general and a health bar.
 func (g *Game) drawUnit(screen *ebiten.Image, u *agents.Unit) {
-	x := u.Position.X * tileSize
-	y := headerHeight + u.Position.Y*tileSize
+	x, y := g.tilePos(u.Position)
 	team := teamOf(u.Allegiance)
 
-	var body int
-	switch u.UnitType {
-	case agents.Tank:
-		body = team.tank
-	case agents.Sniper:
+	if u.UnitType == agents.Sniper {
 		g.drawSprite(screen, g.sprites.tile(tileReticle), x, y, spriteScale, 0.6)
-		fallthrough
-	default:
-		// Units don't all blink at once: each one starts at a different frame.
-		body = team.soldier[(g.frame/animTicks+u.Position.X+u.Position.Y)%2]
 	}
-	g.drawSprite(screen, g.sprites.tile(body), x, y, spriteScale, 1)
+	// Units don't all blink at once: each one starts at a different frame.
+	frame := g.frame/animTicks + u.Position.X + u.Position.Y
+	g.drawSprite(screen, g.sprites.tile(unitTile(team, u.UnitType, frame)), x, y, spriteScale, 1)
 
 	if u.Army != nil && u.Army.General == u {
 		g.drawSprite(screen, g.sprites.tile(team.flag), x+tileSize-srcTile, y, 1, 1)
 	}
 	g.drawHealthBar(screen, u, x, y)
+}
+
+// unitTile is the sprite of a unit type in a team's color. Soldiers have two
+// frames: frame picks one.
+func unitTile(team teamSprites, t agents.UnitType, frame int) int {
+	if t == agents.Tank {
+		return team.tank
+	}
+	return team.soldier[frame%2]
 }
 
 // drawHealthBar draws a bar under the unit: its length is the share of
@@ -211,30 +304,53 @@ func (g *Game) drawHealthBar(screen *ebiten.Image, u *agents.Unit, x, y int) {
 	g.fillRect(screen, bx, by, int(float64(width)*ratio), height, c)
 }
 
+// liveArmy returns the army with this allegiance, or nil once the world has
+// removed it.
+func (g *Game) liveArmy(allegiance int) *agents.Army {
+	for _, a := range g.w.Armies {
+		if a.Allegiance == allegiance {
+			return a
+		}
+	}
+	return nil
+}
+
+// drawHeader writes the turn, one line per army (eliminated ones stay
+// listed, faded), the result and the keys.
 func (g *Game) drawHeader(screen *ebiten.Image) {
 	state := "en cours"
-	if g.paused {
+	switch {
+	case g.result.Finished:
+		state = "terminee"
+	case g.paused:
 		state = "PAUSE"
 	}
 	// DebugPrint only draws ASCII: no accents until a real font is loaded.
-	ebitenutil.DebugPrintAt(screen, fmt.Sprintf("Tour %d / %d  |  %s  |  vitesse %d/%d",
-		g.w.TurnCount, world.MaxTurns, state, g.speedIdx+1, len(ticksPerTurn)), 4, 0)
+	ebitenutil.DebugPrintAt(screen, fmt.Sprintf("Tour %d / %d  |  %s  |  vitesse %d/%d  |  graine %d",
+		g.w.TurnCount, g.w.MaxTurns, state, g.speedIdx+1, len(ticksPerTurn), g.w.MapCfg.Seed), 4, 0)
 
 	line := 1
-	for _, a := range g.w.Armies {
+	for _, e := range g.roster {
 		y := line * lineHeight
-		g.drawSprite(screen, g.sprites.tile(teamOf(a.Allegiance).flag), 4, y, 1, 1)
-		ebitenutil.DebugPrintAt(screen, fmt.Sprintf("Armee %d: %d unites (%s)",
-			a.Allegiance, len(a.Soldiers), a.Strategy), 4+srcTile+4, y)
+		text := fmt.Sprintf("Armee %d : eliminee  (%s)", e.allegiance, e.strategy)
+		alpha := float32(0.3)
+		if a := g.liveArmy(e.allegiance); a != nil {
+			text = fmt.Sprintf("Armee %d : %d/%d unites  (%s)", e.allegiance, len(a.Soldiers), e.units, e.strategy)
+			alpha = 1
+		}
+		g.drawSprite(screen, g.sprites.tile(teamOf(e.allegiance).flag), 4, y, 1, alpha)
+		ebitenutil.DebugPrintAt(screen, text, 4+srcTile+4, y)
 		line++
 	}
 	if g.result.Finished {
 		text := "FIN : match nul"
 		if g.result.Winner != nil {
-			text = fmt.Sprintf("FIN : l'armee %d gagne !  (R pour rejouer)", g.result.Winner.Allegiance)
+			text = fmt.Sprintf("FIN : l'armee %d gagne !", g.result.Winner.Allegiance)
 		}
 		ebitenutil.DebugPrintAt(screen, text, 4, line*lineHeight)
 	}
+	line++
+	ebitenutil.DebugPrintAt(screen, "Espace pause | N tour | Haut/Bas vitesse | R rejouer | Echap config", 4, line*lineHeight)
 }
 
 // drawSprite draws img with its top-left corner at (x, y), scaled and with

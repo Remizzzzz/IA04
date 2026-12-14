@@ -192,6 +192,12 @@ func (w *World) IsFree(p geometry.Pos) bool {
 	return w.GetTile(p) == free
 }
 
+// IsObstacle reports whether p is within bounds and an obstacle tile. Unlike
+// !IsFree, a tile where a unit stands is not an obstacle.
+func (w *World) IsObstacle(p geometry.Pos) bool {
+	return !w.OutOfRange(p) && w.GetTile(p) == obstacle
+}
+
 // region movement
 
 // Move relocates unit u to p if p is reachable from its current position,

@@ -1,27 +1,18 @@
 // Command guiapp runs a simulation in a window. It is a separate binary so
 // that the headless mode (main.go) never depends on the graphics libraries.
+// The game is chosen on the window's settings screen, which opens filled
+// with config.Default(), the game the terminal mode plays without flags.
 package main
 
 import (
 	"log"
 
-	"soldier/cmd/agents"
-	"soldier/cmd/geometry"
+	"soldier/cmd/config"
 	"soldier/cmd/gui"
-	"soldier/cmd/world"
 )
 
 func main() {
-	cfg := world.MapConfig{Size: 10, ObstacleFrequency: 30, Symmetry: geometry.VerticalSymmetry}
-	composition := []agents.UnitType{agents.Tank, agents.Infantry, agents.Infantry, agents.Sniper} // composition[0] is each army's general
-	strategies := []agents.ArmyStrategy{agents.S2FocusFire, agents.S0Individual}
-
-	newWorld := func() *world.World {
-		w := world.NewWorld(cfg)
-		w.SpawnArmies(2, composition, strategies)
-		return w
-	}
-	if err := gui.Run(newWorld); err != nil {
+	if err := gui.Run(config.Default()); err != nil {
 		log.Fatal(err)
 	}
 }
