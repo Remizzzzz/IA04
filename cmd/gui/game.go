@@ -23,7 +23,7 @@ const (
 	charWidth   = 6                  // width of a DebugPrint character
 	animTicks   = 30                 // ticks between two steps of the soldiers' idle bob
 	bobPixels   = 2                  // how high a soldier bobs
-	minWidth    = 480                // the window is never narrower, so the header text fits
+	minWidth    = 528                // the window is never narrower, so the header text fits
 )
 
 // ticksPerTurn lists the speeds: ebiten runs 60 ticks per second, and one
@@ -71,6 +71,7 @@ type Game struct {
 	roster     []armyEntry           // every army of the game, dead ones included
 	fx         effects               // animation of the last turn's shots
 	facingLeft map[*agents.Unit]bool // units drawn mirrored (see facing.go)
+	picked     *agents.Unit          // unit clicked on, shown in a card (see inspect.go)
 	header     int                   // height of the text above the grid, in pixels
 }
 
@@ -119,6 +120,7 @@ func (g *Game) startGame() {
 	g.ticks = 0
 	g.fx = effects{}
 	g.initFacing()
+	g.picked = nil
 	g.roster = g.roster[:0]
 	for _, a := range w.Armies {
 		g.roster = append(g.roster, armyEntry{a.Allegiance, a.Strategy, len(a.Soldiers)})
@@ -175,7 +177,8 @@ func (g *Game) Layout(_, _ int) (int, int) {
 }
 
 // updatePlay handles the keys and plays a turn when it's time. Keys: Space =
-// pause, N = one turn, Up/Down = speed, R = new game, Escape = settings.
+// pause, N = one turn, Up/Down = speed, R = new game, Escape = settings. A
+// click on a unit selects it.
 func (g *Game) updatePlay() {
 	if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
 		g.openSettings()
@@ -194,6 +197,7 @@ func (g *Game) updatePlay() {
 	if inpututil.IsKeyJustPressed(ebiten.KeyArrowDown) && g.speedIdx > 0 {
 		g.speedIdx--
 	}
+	g.updatePick()
 	if g.result.Finished {
 		return
 	}
@@ -218,7 +222,8 @@ func (g *Game) updatePlay() {
 	}
 }
 
-// drawPlay renders the terrain, the units and the header.
+// drawPlay renders the terrain, the units and the header, and what the
+// selected unit sees.
 func (g *Game) drawPlay(screen *ebiten.Image) {
 	size := len(g.w.Grid)
 	for y := 0; y < size; y++ {
@@ -226,10 +231,13 @@ func (g *Game) drawPlay(screen *ebiten.Image) {
 			g.drawTile(screen, geometry.Pos{X: x, Y: y})
 		}
 	}
+	g.drawPickZones(screen)
 	for _, u := range g.w.Units {
 		g.drawUnit(screen, u)
 	}
 	g.drawEffects(screen)
+	g.drawPickMarks(screen)
+	g.drawPickCard(screen)
 	g.drawHeader(screen)
 }
 
@@ -366,7 +374,7 @@ func (g *Game) drawHeader(screen *ebiten.Image) {
 		ebitenutil.DebugPrintAt(screen, text, 4, line*lineHeight)
 	}
 	line++
-	ebitenutil.DebugPrintAt(screen, "Espace pause | N tour | Haut/Bas vitesse | R rejouer | Echap config", 4, line*lineHeight)
+	ebitenutil.DebugPrintAt(screen, "Clic unite | Espace pause | N tour | Haut/Bas vitesse | R rejouer | Echap config", 4, line*lineHeight)
 }
 
 // drawSprite draws img with its top-left corner at (x, y), scaled and with
