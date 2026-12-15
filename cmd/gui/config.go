@@ -18,9 +18,9 @@ const maxArmies = 4
 // Bounds of the settings, the same as the command line's (cmd/main/flags.go).
 const (
 	mapSizeMin   = 8
-	mapSizeMax   = 20
+	mapSizeMax   = 300
 	maxObstacles = 80
-	maxSoldiers  = 6 // most units of one type next to the general
+	maxSoldiers  = 50 // most units of one type next to the general
 	turnsStep    = 50
 	maxTurns     = 1000
 )

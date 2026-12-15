@@ -35,7 +35,7 @@ func readOptions() (options, error) {
 		fmt.Sprintf("percentage chance for a tile to be an obstacle (0 to %d, above ~40 the map becomes narrow corridors)", maxObstacles))
 
 	symmetry := flag.String("symmetry", "vertical",
-		"map symmetry: vertical or horizontal (2 armies), double (2 to 4 armies)")
+		"map symmetry: vertical or horizontal (2 armies), double or nosymmetry (2 to 4 armies)")
 
 	strategies := flag.String("strategies", "S2,S2",
 		"strategy of each army, 2 to 4 armies, e.g. S0,S3 (S0, S1, S2 or S3)")
@@ -60,14 +60,14 @@ func readOptions() (options, error) {
 	name := strings.ToLower(strings.TrimSpace(*symmetry))
 	sym, ok := symmetryNames[name]
 	if !ok {
-		return options{}, fmt.Errorf("unknown symmetry %q (use vertical, horizontal or double)", *symmetry)
+		return options{}, fmt.Errorf("unknown symmetry %q (use vertical, horizontal, double or nosymmetry)", *symmetry)
 	}
 	armyStrategies, err := readStrategies(*strategies)
 	if err != nil {
 		return options{}, err
 	}
 	if len(armyStrategies) > maxArmies[sym] {
-		return options{}, fmt.Errorf("--symmetry %s allows only %d armies (use --symmetry double for 3 or 4)",
+		return options{}, fmt.Errorf("--symmetry %s allows only %d armies (use --symmetry double or nosymmetry for 3 or 4)",
 			name, maxArmies[sym])
 	}
 	if *games < 1 {
@@ -86,12 +86,14 @@ func readOptions() (options, error) {
 }
 
 var symmetryNames = map[string]geometry.Symmetry{
+	"nosymmetry": geometry.NoSymmetry,
 	"vertical":   geometry.VerticalSymmetry,
 	"horizontal": geometry.HorizontalSymmetry,
 	"double":     geometry.DoubleSymmetry,
 }
 
 var maxArmies = map[geometry.Symmetry]int{
+	geometry.NoSymmetry:         4,
 	geometry.VerticalSymmetry:   2,
 	geometry.HorizontalSymmetry: 2,
 	geometry.DoubleSymmetry:     4,

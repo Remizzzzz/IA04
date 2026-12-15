@@ -5,7 +5,6 @@ import (
 	"math/rand"
 	"soldier/cmd/agents"
 	"soldier/cmd/geometry"
-	"soldier/cmd/utils"
 )
 
 // SpawnUnit creates a solo unit with the given strategy, places it on a
@@ -102,6 +101,17 @@ func anchorTarget(worldSize int, sym geometry.Symmetry) geometry.Pos {
 // This function will give free tiles around the given general
 // to spawning its army
 func (w *World) Cluster(general geometry.Pos, count int) []geometry.Pos {
+	results := w.cluster(general, count)
+	if len(results) < count {
+		panic(fmt.Sprintf("cannot spawn %d units around (%d, %d): only %d reachable free tiles in the spawn domain",
+			count, general.X, general.Y, len(results)))
+	}
+	return results
+}
+
+// cluster is Cluster without the panic: when there is not enough room around
+// general, it returns the fewer tiles it found.
+func (w *World) cluster(general geometry.Pos, count int) []geometry.Pos {
 	if count <= 0 {
 		return []geometry.Pos{}
 	}
@@ -119,11 +129,26 @@ func (w *World) Cluster(general geometry.Pos, count int) []geometry.Pos {
 		return len(results) < count
 	}
 	geometry.BFS(w.MapCfg.Size, []geometry.Pos{general}, passable, visit)
-	if len(results) < count {
-		panic(fmt.Sprintf("cannot spawn %d units around (%d, %d): only %d reachable free tiles in the spawn domain",
-			count, general.X, general.Y, len(results)))
-	}
 	return results
+}
+
+// freeCluster places a general on a random free tile with room for count
+// units around it, and returns the cluster like Cluster does. Free tiles are
+// tried in a random order, so a tile in a pocket too small for the army is
+// skipped instead of making the spawn fail.
+func (w *World) freeCluster(count int) []geometry.Pos {
+	available := make([]geometry.Pos, 0)
+	for _, p := range w.FreeTiles {
+		if w.IsFree(p) {
+			available = append(available, p)
+		}
+	}
+	for _, i := range w.rng.Perm(len(available)) {
+		if positions := w.cluster(available[i], count); len(positions) == count {
+			return positions
+		}
+	}
+	panic(fmt.Sprintf("cannot spawn an army of %d units: no free zone is large enough", count))
 }
 
 func (w *World) SpawnArmies(nArmies int, composition []agents.UnitType, aStrategies []agents.ArmyStrategy) {
@@ -136,16 +161,10 @@ func (w *World) SpawnArmies(nArmies int, composition []agents.UnitType, aStrateg
 	var armiesIdx []int
 	switch w.MapCfg.Symmetry {
 	case geometry.NoSymmetry:
-		generalsPos := make([]geometry.Pos, 0)
-		for i := 0; i < nArmies; i++ {
-			generalPos := w.GetRandomFreePos()
-			for utils.Contains(generalsPos, generalPos) {
-				generalPos = w.GetRandomFreePos()
-			}
-			generalsPos = append(generalsPos, generalPos)
-		}
-		for allegiance, general := range generalsPos {
-			armyPos := w.Cluster(general, len(composition))
+		// Armies are placed one after the other, so each one is drawn among
+		// the tiles the previous ones left free.
+		for allegiance := range nArmies {
+			armyPos := w.freeCluster(len(composition))
 			for i, unitType := range composition {
 				u := w.SpawnAlliedAt(agents.Coordinated, allegiance+1, armyPos[i], unitType)
 				if u.Army.Strategy != aStrategies[allegiance] {
