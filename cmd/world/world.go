@@ -48,8 +48,21 @@ type World struct {
 	Armies    []*agents.Army  // every army formed so far, one per distinct allegiance seen
 	TurnCount int             // nombre de tours joués depuis le début de la partie
 	MaxTurns  int             // the game is a draw after this many turns
+	LastShots []Shot          // the shots of the last turn, in the order they were resolved (for display)
 	MapCfg    MapConfig
 	rng       *rand.Rand // current game generator, created from MapCfg.Seed
+}
+
+// Shot is one shot fired during a turn. It is only a record for display: the
+// damage has already been applied when Turn returns.
+type Shot struct {
+	From, To   geometry.Pos    // shooter and target positions at the start of the turn (shots resolve before moves)
+	Shooter    agents.UnitType // type of the shooting unit
+	Allegiance int             // army of the shooting unit
+	Target     agents.UnitType // type of the target
+	TargetSide int             // army of the target
+	Hit        bool            // false when the target was already killed by an earlier shot of the turn
+	Killed     bool            // this shot killed the target
 }
 
 // NewWorld creates the world, with a map determined by its MapConfig
@@ -190,6 +203,12 @@ func (w *World) IsFree(p geometry.Pos) bool {
 		return false
 	}
 	return w.GetTile(p) == free
+}
+
+// IsObstacle reports whether p is within bounds and an obstacle tile. Unlike
+// !IsFree, a tile where a unit stands is not an obstacle.
+func (w *World) IsObstacle(p geometry.Pos) bool {
+	return !w.OutOfRange(p) && w.GetTile(p) == obstacle
 }
 
 // region movement
@@ -532,21 +551,28 @@ func (w *World) Turn() {
 	}
 	//The order of resolution is shooting -> moving
 	movingActions := make([]utils.Tuple[*agents.Unit, geometry.Pos], 0)
-	shootingActions := make([]utils.Tuple[*agents.Unit, int], 0)
+	shootingActions := make([]utils.Tuple[*agents.Unit, *agents.Unit], 0) // shooter, target
 	for _, u := range w.Units {
 		switch action := <-u.Actions; action.Kind {
 		case agents.Move:
 			movingActions = append(movingActions, utils.Tuple[*agents.Unit, geometry.Pos]{First: u, Second: action.Target})
 		case agents.Shoot:
-			shootingActions = append(shootingActions, utils.Tuple[*agents.Unit, int]{First: w.GetUnitAt(action.Target), Second: u.ShootingDamage})
+			shootingActions = append(shootingActions, utils.Tuple[*agents.Unit, *agents.Unit]{First: u, Second: w.GetUnitAt(action.Target)})
 		case agents.Stay:
 			// deliberately do nothing: the unit holds its position
 		}
 	}
+	w.LastShots = nil // a new slice each turn: a reader may still hold the previous one
 	for _, a := range shootingActions {
-		if a.First.Alive { //It's possible that the unit is already dead (someone shoot it already)
-			w.ResolveDamage(a.First, a.Second)
+		shooter, target := a.First, a.Second
+		shot := Shot{From: shooter.Position, To: target.Position, Shooter: shooter.UnitType,
+			Allegiance: shooter.Allegiance, Target: target.UnitType, TargetSide: target.Allegiance}
+		if target.Alive { //It's possible that the unit is already dead (someone shoot it already)
+			w.ResolveDamage(target, shooter.ShootingDamage)
+			shot.Hit = true
+			shot.Killed = !target.Alive
 		}
+		w.LastShots = append(w.LastShots, shot)
 	}
 	for _, a := range movingActions {
 		if a.First.Alive { //If the unit's still alive after the shooting phase, it can move
