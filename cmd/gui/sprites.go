@@ -74,16 +74,19 @@ func loadSprites() (*sprites, error) {
 	return &sprites{src: img, sheet: ebiten.NewImageFromImage(img), cache: make(map[int]*ebiten.Image)}, nil
 }
 
-// tile returns tile number i: from the sheet, or made at load time for
-// numbers from longRifle on.
+// tile returns tile number i: from the sheet, or made the first time it is
+// used for the long rifles and the icons.
 func (s *sprites) tile(i int) *ebiten.Image {
 	if img, ok := s.cache[i]; ok {
 		return img
 	}
 	var img *ebiten.Image
-	if i >= longRifle {
+	switch {
+	case i >= firstIcon:
+		img = ebiten.NewImageFromImage(makeIcon(i))
+	case i >= longRifle:
 		img = ebiten.NewImageFromImage(makeLongRifle(s.src, tileRect(i-longRifle)))
-	} else {
+	default:
 		img = s.sheet.SubImage(tileRect(i)).(*ebiten.Image)
 	}
 	s.cache[i] = img

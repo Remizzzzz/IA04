@@ -5,6 +5,7 @@ package gui
 import (
 	"fmt"
 	"image/color"
+	"math"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
@@ -72,7 +73,11 @@ type Game struct {
 	fx         effects               // animation of the last turn's shots
 	facingLeft map[*agents.Unit]bool // units drawn mirrored (see facing.go)
 	picked     *agents.Unit          // unit clicked on, shown in a card (see inspect.go)
-	header     int                   // height of the text above the grid, in pixels
+	header     int                   // height of the text above the map, in text pixels
+	view       view                  // where the map was last drawn (see view.go)
+	mapImg     *ebiten.Image         // the map at full size
+	headerImg  *ebiten.Image         // the texts above the map
+	cardImg    *ebiten.Image         // the card of the selected unit
 }
 
 // Run opens the window on the settings screen, filled with game, and blocks
@@ -96,7 +101,7 @@ func Run(game config.Game) error {
 func (g *Game) openSettings() {
 	g.stopWorld()
 	g.screen = settingsScreen
-	fitWindow(g.Layout(0, 0))
+	fitWindow(settingsWidth, settingsHeight)
 }
 
 // startGame builds a world from the config and shows it. If the world cannot
@@ -128,7 +133,9 @@ func (g *Game) startGame() {
 	// Lines: the turn, one per army, the result and the keys.
 	g.header = (len(g.roster)+3)*lineHeight + 4
 	g.screen = playScreen
-	fitWindow(g.Layout(0, 0))
+	g.view = view{} // a click counts only once this map is on the screen
+	mw, mh := ebiten.Monitor().Size()
+	ebiten.SetWindowSize(playWindow(0.9*float64(mw), 0.85*float64(mh), g.header, len(w.Grid)))
 }
 
 // stopWorld ends the goroutines of the current world (closing them twice
@@ -167,18 +174,21 @@ func (g *Game) Draw(screen *ebiten.Image) {
 	g.drawPlay(screen)
 }
 
-// Layout fixes the logical screen size: ebiten scales it to the window.
-func (g *Game) Layout(_, _ int) (int, int) {
+// Layout fixes the logical screen size. The settings screen has its own, which
+// ebiten scales to the window; the play screen has one pixel per pixel of the
+// monitor, and places its content itself (see view.go).
+func (g *Game) Layout(width, height int) (int, int) {
 	if g.screen == settingsScreen {
 		return settingsWidth, settingsHeight
 	}
-	size := len(g.w.Grid)
-	return max(minWidth, size*tileSize), g.header + size*tileSize
+	dpi := ebiten.Monitor().DeviceScaleFactor()
+	return int(math.Ceil(float64(width) * dpi)), int(math.Ceil(float64(height) * dpi))
 }
 
 // updatePlay handles the keys and plays a turn when it's time. Keys: Space =
 // pause, N = one turn, Up/Down = speed, R = new game, Escape = settings. A
-// click on a unit selects it.
+// click on a unit selects it. Once the game is over, only R, Escape and the
+// click still work.
 func (g *Game) updatePlay() {
 	if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
 		g.openSettings()
@@ -186,6 +196,10 @@ func (g *Game) updatePlay() {
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyR) {
 		g.startGame()
+		return
+	}
+	g.updatePick()
+	if g.result.Finished {
 		return
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeySpace) {
@@ -196,10 +210,6 @@ func (g *Game) updatePlay() {
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyArrowDown) && g.speedIdx > 0 {
 		g.speedIdx--
-	}
-	g.updatePick()
-	if g.result.Finished {
-		return
 	}
 
 	playTurn := inpututil.IsKeyJustPressed(ebiten.KeyN)
@@ -222,9 +232,26 @@ func (g *Game) updatePlay() {
 	}
 }
 
-// drawPlay renders the terrain, the units and the header, and what the
-// selected unit sees.
+// drawPlay places the map, the header and the card of the selected unit on
+// the screen.
 func (g *Game) drawPlay(screen *ebiten.Image) {
+	size := len(g.w.Grid)
+	b := screen.Bounds()
+	g.view = newView(b.Dx(), b.Dy(), ebiten.Monitor().DeviceScaleFactor(), g.header, size)
+
+	g.mapImg = canvas(g.mapImg, size*tileSize, size*tileSize)
+	g.drawMap(g.mapImg)
+	drawScaled(screen, g.mapImg, g.view.x, g.view.y, g.view.scale)
+
+	g.headerImg = canvas(g.headerImg, minWidth, g.header)
+	g.drawHeader(g.headerImg)
+	drawScaled(screen, g.headerImg, 0, 0, g.view.ui)
+
+	g.drawPickCard(screen)
+}
+
+// drawMap renders the terrain, the units, and what the selected unit sees.
+func (g *Game) drawMap(screen *ebiten.Image) {
 	size := len(g.w.Grid)
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
@@ -237,23 +264,18 @@ func (g *Game) drawPlay(screen *ebiten.Image) {
 	}
 	g.drawEffects(screen)
 	g.drawPickMarks(screen)
-	g.drawPickCard(screen)
-	g.drawHeader(screen)
 }
 
-// tilePos is the screen position of the tile at p: the grid sits under the
-// header, centered when the window is wider than it.
-func (g *Game) tilePos(p geometry.Pos) (int, int) {
-	w, _ := g.Layout(0, 0)
-	ox := (w - len(g.w.Grid)*tileSize) / 2
-	return ox + p.X*tileSize, g.header + p.Y*tileSize
+// tilePos is the position of the tile at p on the map's image.
+func tilePos(p geometry.Pos) (int, int) {
+	return p.X * tileSize, p.Y * tileSize
 }
 
 // drawTile draws grass, plus a tree or a mound on obstacles. The variant
 // depends only on the position, so the map doesn't flicker from one frame to
 // the next and two symmetric maps don't look identical.
 func (g *Game) drawTile(screen *ebiten.Image, p geometry.Pos) {
-	x, y := g.tilePos(p)
+	x, y := tilePos(p)
 	h := tileHash(p)
 	grass := tileGrassPlain
 	switch {
@@ -273,7 +295,7 @@ func (g *Game) drawTile(screen *ebiten.Image, p geometry.Pos) {
 // drawUnit draws the sprite of the unit in its army's color, with a reticle
 // behind snipers, a flag on the general and a health bar.
 func (g *Game) drawUnit(screen *ebiten.Image, u *agents.Unit) {
-	x, y := g.tilePos(u.Position)
+	x, y := tilePos(u.Position)
 	team := teamOf(u.Allegiance)
 
 	if u.UnitType == agents.Sniper {
@@ -339,19 +361,29 @@ func (g *Game) liveArmy(allegiance int) *agents.Army {
 	return nil
 }
 
+// headerTexts is the first and the last line of the header: the state of the
+// game and the keys that work. The speed and its keys mean nothing once the
+// game is over.
+func (g *Game) headerTexts() (status, keys string) {
+	turn := fmt.Sprintf("Tour %d / %d", g.w.TurnCount, g.w.MaxTurns)
+	seed := fmt.Sprintf("graine %d", g.w.MapCfg.Seed)
+	if g.result.Finished {
+		return turn + "  |  terminee  |  " + seed, "Clic unite | R rejouer | Echap config"
+	}
+	state := "en cours"
+	if g.paused {
+		state = "PAUSE"
+	}
+	return fmt.Sprintf("%s  |  %s  |  vitesse %d/%d  |  %s", turn, state, g.speedIdx+1, len(ticksPerTurn), seed),
+		"Clic unite | Espace pause | N tour | Haut/Bas vitesse | R rejouer | Echap config"
+}
+
 // drawHeader writes the turn, one line per army (eliminated ones stay
 // listed, faded), the result and the keys.
 func (g *Game) drawHeader(screen *ebiten.Image) {
-	state := "en cours"
-	switch {
-	case g.result.Finished:
-		state = "terminee"
-	case g.paused:
-		state = "PAUSE"
-	}
+	status, keys := g.headerTexts()
 	// DebugPrint only draws ASCII: no accents until a real font is loaded.
-	ebitenutil.DebugPrintAt(screen, fmt.Sprintf("Tour %d / %d  |  %s  |  vitesse %d/%d  |  graine %d",
-		g.w.TurnCount, g.w.MaxTurns, state, g.speedIdx+1, len(ticksPerTurn), g.w.MapCfg.Seed), 4, 0)
+	ebitenutil.DebugPrintAt(screen, status, 4, 0)
 
 	line := 1
 	for _, e := range g.roster {
@@ -374,7 +406,7 @@ func (g *Game) drawHeader(screen *ebiten.Image) {
 		ebitenutil.DebugPrintAt(screen, text, 4, line*lineHeight)
 	}
 	line++
-	ebitenutil.DebugPrintAt(screen, "Clic unite | Espace pause | N tour | Haut/Bas vitesse | R rejouer | Echap config", 4, line*lineHeight)
+	ebitenutil.DebugPrintAt(screen, keys, 4, line*lineHeight)
 }
 
 // drawSprite draws img with its top-left corner at (x, y), scaled and with

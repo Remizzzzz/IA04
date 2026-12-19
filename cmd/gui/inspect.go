@@ -3,6 +3,7 @@ package gui
 import (
 	"fmt"
 	"image/color"
+	"math"
 	"slices"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -38,16 +39,6 @@ func (g *Game) updatePick() {
 	g.picked = g.w.GetUnitAt(p) // nil on an empty tile: closes the card
 }
 
-// tileAt is the tile under the screen point (x, y), if it is on the map.
-func (g *Game) tileAt(x, y int) (geometry.Pos, bool) {
-	ox, oy := g.tilePos(geometry.Pos{})
-	if x < ox || y < oy {
-		return geometry.Pos{}, false
-	}
-	p := geometry.Pos{X: (x - ox) / tileSize, Y: (y - oy) / tileSize}
-	return p, !g.w.OutOfRange(p)
-}
-
 // pickedAlive reports whether the selected unit is still on the map: the
 // world removes a unit from Units when it dies.
 func (g *Game) pickedAlive() bool {
@@ -70,7 +61,7 @@ func (g *Game) drawPickZones(screen *ebiten.Image) {
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
 			p := geometry.Pos{X: x, Y: y}
-			sx, sy := g.tilePos(p)
+			sx, sy := tilePos(p)
 			switch {
 			case !seen[p]:
 				g.fillRect(screen, sx, sy, tileSize, tileSize, fogColor)
@@ -92,14 +83,14 @@ func (g *Game) drawPickMarks(screen *ebiten.Image) {
 	}
 	u := g.picked
 	if s, ok := g.armyTarget(u); ok {
-		cx, cy := g.tileCenter(s.Position)
-		ux, uy := g.tileCenter(u.Position)
+		cx, cy := tileCenter(s.Position)
+		ux, uy := tileCenter(u.Position)
 		vector.StrokeLine(screen, ux, uy, cx, cy, 1, withAlpha(targetColor, 120), true)
 		vector.StrokeCircle(screen, cx, cy, tileSize/2-2, 2, targetColor, true)
 		vector.StrokeLine(screen, cx-8, cy, cx+8, cy, 2, targetColor, true)
 		vector.StrokeLine(screen, cx, cy-8, cx, cy+8, 2, targetColor, true)
 	}
-	x, y := g.tilePos(u.Position)
+	x, y := tilePos(u.Position)
 	g.drawCorners(screen, x, y, tileSize, pickColor)
 }
 
@@ -124,7 +115,8 @@ func (g *Game) drawCorners(screen *ebiten.Image, x, y, size int, c color.Color) 
 }
 
 // drawPickCard writes the selected unit's stats in a card, in the corner of
-// the map farthest from the unit so it doesn't hide it.
+// the map farthest from the unit so it doesn't hide it. The card is drawn on
+// its own image, scaled like the header: it stays readable on a big map.
 func (g *Game) drawPickCard(screen *ebiten.Image) {
 	if g.picked == nil {
 		return
@@ -137,27 +129,29 @@ func (g *Game) drawPickCard(screen *ebiten.Image) {
 	const pad = 8
 	w, h := width+2*pad+srcTile+pad, len(lines)*lineHeight+2*pad
 
-	size := len(g.w.Grid)
-	ox, oy := g.tilePos(geometry.Pos{})
-	x, y := ox+pad, oy+pad
-	if g.picked.Position.X < size/2 {
-		x = ox + size*tileSize - w - pad
-	}
-	if g.picked.Position.Y < size/2 {
-		y = oy + size*tileSize - h - pad
-	}
-
+	g.cardImg = canvas(g.cardImg, w, h)
 	team := teamOf(g.picked.Allegiance)
-	g.fillRect(screen, x, y, w, h, cardColor)
-	g.drawCorners(screen, x, y, min(w, h), pickColor)
+	g.fillRect(g.cardImg, 0, 0, w, h, cardColor)
+	g.drawCorners(g.cardImg, 0, 0, min(w, h), pickColor)
 	alpha := float32(1)
 	if !g.pickedAlive() {
 		alpha = 0.4
 	}
-	g.drawSprite(screen, g.sprites.tile(unitTile(team, g.picked.UnitType)), x+pad, y+pad, 1, alpha)
+	g.drawSprite(g.cardImg, g.sprites.tile(unitTile(team, g.picked.UnitType)), pad, pad, 1, alpha)
 	for i, l := range lines {
-		ebitenutil.DebugPrintAt(screen, l, x+pad+srcTile+pad, y+pad+i*lineHeight)
+		ebitenutil.DebugPrintAt(g.cardImg, l, pad+srcTile+pad, pad+i*lineHeight)
 	}
+
+	size, v := len(g.w.Grid), g.view
+	side := v.scale * float64(size*tileSize)
+	x, y := v.x+pad*v.ui, v.y+pad*v.ui
+	if g.picked.Position.X < size/2 {
+		x = v.x + side - float64(w+pad)*v.ui
+	}
+	if g.picked.Position.Y < size/2 {
+		y = v.y + side - float64(h+pad)*v.ui
+	}
+	drawScaled(screen, g.cardImg, math.Floor(x), math.Floor(y), v.ui)
 }
 
 // pickLines is the text of the card. DebugPrint only draws ASCII, hence no

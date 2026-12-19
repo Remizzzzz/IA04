@@ -23,6 +23,7 @@ const (
 	maxSoldiers  = 50 // most units of one type next to the general
 	turnsStep    = 50
 	maxTurns     = 1000
+	maxSeed      = 999_999_999 // nine digits, the longest seed that can be typed
 )
 
 // unitTypes lists the unit types in the order the settings screen shows them.
@@ -44,8 +45,8 @@ func maxArmiesFor(s geometry.Symmetry) int {
 }
 
 // newWorld builds the world of game with sim.NewGame, the same function the
-// terminal and headless modes use, with a new random seed: every launch is a
-// different map. The world package panics when it cannot place the armies
+// terminal and headless modes use. Like with --seed, the seed 0 picks one at
+// random, and any other replays the same game. The world package panics when it cannot place the armies
 // (map too small, too many obstacles...): the panic is turned into an error
 // so the settings screen can show it.
 func newWorld(game config.Game) (w *world.World, err error) {
@@ -54,7 +55,9 @@ func newWorld(game config.Game) (w *world.World, err error) {
 			w, err = nil, fmt.Errorf("%v", r)
 		}
 	}()
-	game.Map.Seed = rand.Int64N(1_000_000) + 1 // same range as the command line
+	if game.Map.Seed == 0 {
+		game.Map.Seed = rand.Int64N(1_000_000) + 1 // same range as the command line
+	}
 	return sim.NewGame(game), nil
 }
 
@@ -97,9 +100,10 @@ func setArmies(game *config.Game, n int) {
 // and how the arrows change it.
 type settingRow struct {
 	label  string
-	icon   int // tile drawn before the label, -1 for none
+	icon   int  // tile drawn before the label, -1 for none
+	repeat bool // a number: holding the arrow keeps changing it
 	value  func() string
-	change func(delta int)
+	change func(delta int) // nil for a row without arrows: the seed, which is typed
 }
 
 // settingRows lists the settings of game: one strategy row per army, so the
@@ -107,32 +111,32 @@ type settingRow struct {
 func settingRows(game *config.Game) []settingRow {
 	m := &game.Map
 	rows := []settingRow{
-		{"Taille de la carte", tileGrassTufts,
+		{"Taille de la carte", tileGrassTufts, true,
 			func() string { return fmt.Sprintf("%d x %d", m.Size, m.Size) },
 			func(d int) { m.Size = clamp(m.Size+d, mapSizeMin, mapSizeMax) }},
-		{"Obstacles", tileTree,
+		{"Obstacles", tileTree, true,
 			func() string { return fmt.Sprintf("%d %%", m.ObstacleFrequency) },
 			func(d int) { m.ObstacleFrequency = clamp(m.ObstacleFrequency+5*d, 0, maxObstacles) }},
-		{"Symetrie", tileTrees,
+		{"Symetrie", iconSymmetry, false,
 			func() string { return symmetryName(m.Symmetry) },
 			func(d int) {
 				m.Symmetry = cycle(symmetries, m.Symmetry, d)
 				setArmies(game, min(len(game.Strategies), maxArmiesFor(m.Symmetry)))
 			}},
-		{"Nombre d'armees", teams[0].flag,
+		{"Nombre d'armees", iconArmies, false,
 			func() string { return fmt.Sprint(len(game.Strategies)) },
 			func(d int) { setArmies(game, clamp(len(game.Strategies)+d, 2, maxArmiesFor(m.Symmetry))) }},
 	}
 	for i := range game.Strategies {
-		rows = append(rows, settingRow{fmt.Sprintf("Strategie armee %d", i+1), teams[i].flag,
+		rows = append(rows, settingRow{fmt.Sprintf("Strategie armee %d", i+1), teams[i].flag, false,
 			func() string { return game.Strategies[i].String() },
 			func(d int) { game.Strategies[i] = cycle(strategies, game.Strategies[i], d) }})
 	}
-	rows = append(rows, settingRow{"General", teams[0].flag,
+	rows = append(rows, settingRow{"General", teams[0].flag, false,
 		func() string { return unitName(game.Composition[0]) },
 		func(d int) { game.Composition[0] = cycle(unitTypes, game.Composition[0], d) }})
 	for i, t := range unitTypes {
-		rows = append(rows, settingRow{"+ " + unitName(t), unitTile(teams[0], t),
+		rows = append(rows, settingRow{"+ " + unitName(t), unitTile(teams[0], t), true,
 			func() string { return fmt.Sprint(soldiers(game.Composition)[i]) },
 			func(d int) {
 				n := soldiers(game.Composition)
@@ -140,10 +144,28 @@ func settingRows(game *config.Game) []settingRow {
 				game.Composition = composition(game.Composition[0], n)
 			}})
 	}
-	rows = append(rows, settingRow{"Tours maximum", tileMound,
+	rows = append(rows, settingRow{"Tours maximum", iconTurns, true,
 		func() string { return fmt.Sprint(game.MaxTurns) },
 		func(d int) { game.MaxTurns = clamp(game.MaxTurns+turnsStep*d, turnsStep, maxTurns) }})
+	rows = append(rows, settingRow{seedLabel, iconSeed, false,
+		func() string {
+			if m.Seed == 0 {
+				return "" // none chosen: newWorld picks one
+			}
+			return fmt.Sprint(m.Seed)
+		}, nil})
 	return rows
+}
+
+// seedLabel names the row of the seed, a field to type in.
+const seedLabel = "Graine"
+
+// typeDigit adds a digit at the end of the seed, unless it gets too long.
+func typeDigit(seed int64, digit int) int64 {
+	if next := seed*10 + int64(digit); next <= maxSeed {
+		return next
+	}
+	return seed
 }
 
 func clamp(v, lo, hi int) int {

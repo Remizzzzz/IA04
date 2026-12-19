@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"strings"
@@ -13,10 +14,10 @@ import (
 // Layout of the settings screen, in logical pixels.
 const (
 	settingsWidth  = 480
-	settingsHeight = 590
+	settingsHeight = 618
 	rowTop         = 48 // y of the first row
 	rowHeight      = 28
-	maxRows        = 4 + maxArmies + 1 + 3 + 1 // map rows, one per army, general, unit counts, turns
+	maxRows        = 4 + maxArmies + 1 + 3 + 2 // map rows, one per army, general, unit counts, turns and seed
 	arrowWidth     = 26
 	minusX         = 296 // x of the "<" button
 	plusX          = 440 // x of the ">" button
@@ -45,6 +46,11 @@ func plusButton(row int) image.Rectangle {
 	return image.Rect(plusX, y, plusX+arrowWidth, y+rowHeight-6)
 }
 
+// seedField is the field of the seed, where the other rows have their arrows.
+func seedField(row int) image.Rectangle {
+	return minusButton(row).Union(plusButton(row))
+}
+
 func rowArea(row int) image.Rectangle {
 	y := rowTop + row*rowHeight
 	return image.Rect(0, y, settingsWidth, y+rowHeight)
@@ -55,12 +61,38 @@ func cursor() image.Point {
 	return image.Pt(x, y)
 }
 
+// heldStep reports whether a key or button held for this many ticks (1 when it
+// has just been pressed, 0 when it is up) changes the value again: once at
+// first, then 15 times per second, then 60 to cross the large ranges.
+func heldStep(held int) bool {
+	const delay, fast, every = 24, 84, 4
+	switch {
+	case held >= fast:
+		return true
+	case held >= delay:
+		return (held-delay)%every == 0
+	default:
+		return held == 1
+	}
+}
+
 // updateSettings: the mouse clicks the arrows and the launch button; the
 // keyboard picks a row with Up/Down, changes it with Left/Right and launches
-// with Enter.
+// with Enter. Holding an arrow, on the screen or the keyboard, keeps changing a
+// number.
 func (g *Game) updateSettings() {
 	rows := settingRows(&g.game)
 	changed := false
+	// change applies the arrow of a row, held for this many ticks.
+	change := func(r settingRow, delta, held int) {
+		if r.change == nil {
+			return
+		}
+		if held == 1 || r.repeat && heldStep(held) {
+			r.change(delta)
+			changed = true
+		}
+	}
 
 	if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) {
 		c := cursor()
@@ -68,18 +100,20 @@ func (g *Game) updateSettings() {
 			g.startGame()
 			return
 		}
-		for i, r := range rows {
-			switch {
-			case c.In(minusButton(i)):
-				r.change(-1)
-				changed = true
-			case c.In(plusButton(i)):
-				r.change(+1)
-				changed = true
-			}
+		for i := range rows {
 			if c.In(rowArea(i)) {
 				g.selected = i
 			}
+		}
+	}
+	// Only on the row the click selected, so dragging the mouse over the other
+	// rows doesn't change them.
+	if held := inpututil.MouseButtonPressDuration(ebiten.MouseButtonLeft); held > 0 {
+		switch c := cursor(); {
+		case c.In(minusButton(g.selected)):
+			change(rows[g.selected], -1, held)
+		case c.In(plusButton(g.selected)):
+			change(rows[g.selected], +1, held)
 		}
 	}
 
@@ -88,15 +122,17 @@ func (g *Game) updateSettings() {
 		g.selected = (g.selected - 1 + len(rows)) % len(rows)
 	case inpututil.IsKeyJustPressed(ebiten.KeyArrowDown):
 		g.selected = (g.selected + 1) % len(rows)
-	case inpututil.IsKeyJustPressed(ebiten.KeyArrowLeft):
-		rows[g.selected].change(-1)
-		changed = true
-	case inpututil.IsKeyJustPressed(ebiten.KeyArrowRight):
-		rows[g.selected].change(+1)
-		changed = true
 	case inpututil.IsKeyJustPressed(ebiten.KeyEnter), inpututil.IsKeyJustPressed(ebiten.KeyNumpadEnter):
 		g.startGame()
 		return
+	case ebiten.IsKeyPressed(ebiten.KeyArrowLeft):
+		change(rows[g.selected], -1, inpututil.KeyPressDuration(ebiten.KeyArrowLeft))
+	case ebiten.IsKeyPressed(ebiten.KeyArrowRight):
+		change(rows[g.selected], +1, inpututil.KeyPressDuration(ebiten.KeyArrowRight))
+	}
+
+	if g.typeSeed() {
+		changed = true
 	}
 
 	if changed {
@@ -104,6 +140,43 @@ func (g *Game) updateSettings() {
 	}
 	// Fewer armies means fewer rows: keep the highlight on an existing one.
 	g.selected = min(g.selected, len(settingRows(&g.game))-1)
+}
+
+// typeSeed edits the seed with the digit keys and Backspace, and reports
+// whether it changed. Digits have no other use here, so typing one on any row
+// goes to the seed's. It reads the keys, not the characters: on a French
+// keyboard the digits then work without Shift.
+func (g *Game) typeSeed() bool {
+	rows := settingRows(&g.game)
+	seed := g.game.Map.Seed
+	for d := range 10 {
+		if inpututil.IsKeyJustPressed(ebiten.KeyDigit0+ebiten.Key(d)) ||
+			inpututil.IsKeyJustPressed(ebiten.KeyNumpad0+ebiten.Key(d)) {
+			seed = typeDigit(seed, d)
+			g.selected = len(rows) - 1 // the seed is the last row
+		}
+	}
+	if rows[g.selected].label == seedLabel && inpututil.IsKeyJustPressed(ebiten.KeyBackspace) {
+		seed /= 10
+	}
+	changed := seed != g.game.Map.Seed
+	g.game.Map.Seed = seed
+	return changed
+}
+
+// settingsHelp is the two lines at the bottom of the screen.
+func (g *Game) settingsHelp() [2]string {
+	if settingRows(&g.game)[g.selected].label != seedLabel {
+		return [2]string{
+			"Haut/Bas choisir, Gauche/Droite modifier, chiffres : graine.",
+			"Entree lancer. En partie, Echap revient ici.",
+		}
+	}
+	help := [2]string{"Taper la graine d'une partie pour la rejouer. Vide : nouvelle carte."}
+	if g.w != nil {
+		help[1] = fmt.Sprintf("Derniere partie : graine %d", g.w.MapCfg.Seed)
+	}
+	return help
 }
 
 func (g *Game) drawSettings(screen *ebiten.Image) {
@@ -122,9 +195,13 @@ func (g *Game) drawSettings(screen *ebiten.Image) {
 		}
 		ebitenutil.DebugPrintAt(screen, r.label, 44, textY)
 
+		value := r.value()
+		if r.change == nil {
+			g.drawField(screen, seedField(i), value, i == g.selected)
+			continue
+		}
 		g.drawButton(screen, minusButton(i), "<", buttonColor, buttonHover, c)
 		g.drawButton(screen, plusButton(i), ">", buttonColor, buttonHover, c)
-		value := r.value()
 		mid := (minusX + arrowWidth + plusX) / 2
 		ebitenutil.DebugPrintAt(screen, value, mid-len(value)*charWidth/2, textY)
 	}
@@ -141,23 +218,48 @@ func (g *Game) drawSettings(screen *ebiten.Image) {
 			y += lineHeight
 		}
 	}
-	ebitenutil.DebugPrintAt(screen, "Souris ou clavier : Haut/Bas choisir, Gauche/Droite modifier,",
-		16, settingsHeight-2*lineHeight-4)
-	ebitenutil.DebugPrintAt(screen, "Entree lancer. En partie, Echap revient ici.", 16, settingsHeight-lineHeight-4)
+	help := g.settingsHelp()
+	ebitenutil.DebugPrintAt(screen, help[0], 16, settingsHeight-2*lineHeight-4)
+	ebitenutil.DebugPrintAt(screen, help[1], 16, settingsHeight-lineHeight-4)
 }
 
-// drawPreview shows the units of one army, general first with its flag.
+// drawPreview sums up the units of one army: the general with its flag, then
+// how many units of each type follow it.
 func (g *Game) drawPreview(screen *ebiten.Image) {
-	ebitenutil.DebugPrintAt(screen, "Chaque armee :", 16, previewY+4)
-	comp := g.game.Composition
-	const step = srcTile + 3
+	const y = previewY + 4
+	team := teams[0]
+	ebitenutil.DebugPrintAt(screen, "Chaque armee :", 16, y)
 	x := 16 + 15*charWidth
-	for i, t := range comp {
-		team := teams[0]
-		g.drawSprite(screen, g.sprites.tile(unitTile(team, t)), x+i*step, previewY, 1, 1)
-		if i == 0 {
-			g.drawSprite(screen, g.sprites.tile(team.flag), x, previewY-10, 0.6, 1)
+	g.drawSprite(screen, g.sprites.tile(unitTile(team, g.game.Composition[0])), x, y, 1, 1)
+	g.drawSprite(screen, g.sprites.tile(team.flag), x, y-10, 0.6, 1)
+	x += srcTile + 4
+	ebitenutil.DebugPrintAt(screen, "general", x, y)
+	x += 7*charWidth + 16
+	for i, n := range soldiers(g.game.Composition) {
+		if n == 0 {
+			continue
 		}
+		g.drawSprite(screen, g.sprites.tile(unitTile(team, unitTypes[i])), x, y, 1, 1)
+		x += srcTile + 4
+		text := fmt.Sprintf("x%d", n)
+		ebitenutil.DebugPrintAt(screen, text, x, y)
+		x += len(text)*charWidth + 16
+	}
+}
+
+// drawField draws a text field, with a blinking cursor when it is selected.
+func (g *Game) drawField(screen *ebiten.Image, r image.Rectangle, text string, selected bool) {
+	border := buttonColor
+	if selected {
+		border = buttonHover
+	}
+	g.fillRect(screen, r.Min.X, r.Min.Y, r.Dx(), r.Dy(), border)
+	in := r.Inset(1)
+	g.fillRect(screen, in.Min.X, in.Min.Y, in.Dx(), in.Dy(), background)
+	x, y := r.Min.X+8, r.Min.Y+(r.Dy()-lineHeight)/2
+	ebitenutil.DebugPrintAt(screen, text, x, y)
+	if selected && g.frame/animTicks%2 == 0 {
+		g.fillRect(screen, x+len(text)*charWidth+1, y+2, 1, lineHeight-4, color.White)
 	}
 }
 

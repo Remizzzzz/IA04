@@ -9,6 +9,7 @@ import (
 	"soldier/cmd/geometry"
 	"soldier/cmd/sim"
 	"soldier/cmd/world"
+	"strings"
 	"testing"
 )
 
@@ -18,6 +19,7 @@ import (
 // testGame is a Game on its play screen, as startGame leaves it, without a window.
 func testGame(w *world.World) *Game {
 	g := &Game{w: w, screen: playScreen, speedIdx: 2, header: 5*lineHeight + 4}
+	g.view = newView(minWidth, 600, 1, g.header, len(w.Grid))
 	g.initFacing()
 	return g
 }
@@ -85,30 +87,67 @@ func TestFacingFollowsShots(t *testing.T) {
 	}
 }
 
-// A click anywhere on a tile finds this tile, on small maps (centered in the window) and big ones.
+// tileMiddle is the point of the screen in the middle of the tile at p.
+func tileMiddle(g *Game, p geometry.Pos) (int, int) {
+	tile := g.view.scale * tileSize
+	return int(g.view.x + (float64(p.X)+0.5)*tile), int(g.view.y + (float64(p.Y)+0.5)*tile)
+}
+
+// A click in a tile finds this tile, whatever the sizes of the map and of the window.
 func TestClickFindsTile(t *testing.T) {
-	for _, size := range []int{8, 10, 20} {
-		g := testGame(emptyWorld(size))
-		for y := range size {
-			for x := range size {
-				p := geometry.Pos{X: x, Y: y}
-				sx, sy := g.tilePos(p)
-				for _, d := range []int{0, tileSize / 2, tileSize - 1} { // first, middle and last pixel
-					if got, ok := g.tileAt(sx+d, sy+d); !ok || got != p {
-						t.Errorf("size %d: click on %v gives %v (on the map: %v)", size, p, got, ok)
+	windows := []struct {
+		w, h int
+		dpi  float64
+	}{{528, 564, 1}, {1500, 900, 1}, {500, 1000, 1}, {1200, 1300, 1.5}}
+	for _, size := range []int{8, 10, 20, 100} {
+		for _, win := range windows {
+			g := testGame(emptyWorld(size))
+			g.view = newView(win.w, win.h, win.dpi, g.header, size)
+			for y := range size {
+				for x := range size {
+					p := geometry.Pos{X: x, Y: y}
+					if got, ok := g.tileAt(tileMiddle(g, p)); !ok || got != p {
+						t.Errorf("size %d, window %v: click on %v gives %v (on the map: %v)", size, win, p, got, ok)
 					}
 				}
 			}
-		}
 
-		// One pixel outside each edge of the map is not a tile.
-		x0, y0 := g.tilePos(geometry.Pos{})
-		x1, y1 := g.tilePos(geometry.Pos{X: size, Y: size})
-		for _, c := range [][2]int{{x0 - 1, y0}, {x0, y0 - 1}, {x1, y0}, {x0, y1}} {
-			if p, ok := g.tileAt(c[0], c[1]); ok {
-				t.Errorf("size %d: click outside the map at %v gives tile %v", size, c, p)
+			// Two pixels outside each edge of the map is not a tile.
+			side := g.view.scale * tileSize * float64(size)
+			x0, y0 := int(g.view.x), int(g.view.y)
+			x1, y1 := int(g.view.x+side), int(g.view.y+side)
+			for _, c := range [][2]int{{x0 - 2, y0 + 9}, {x0 + 9, y0 - 2}, {x1 + 2, y0 + 9}, {x0 + 9, y1 + 2}} {
+				if p, ok := g.tileAt(c[0], c[1]); ok {
+					t.Errorf("size %d, window %v: click outside the map at %v gives tile %v", size, win, c, p)
+				}
 			}
 		}
+	}
+}
+
+// The texts have the same size on every map, and the map never covers the
+// header nor leaves the window.
+func TestHeaderKeepsItsSize(t *testing.T) {
+	const header = 7*lineHeight + 4 // four armies
+	for _, dpi := range []float64{1, 1.25, 1.5, 2} {
+		for _, size := range []int{mapSizeMin, 10, 30, 100, mapSizeMax} {
+			w, h := playWindow(1700, 900, header, size)
+			if float64(w) > 1700 || h > 900 {
+				t.Errorf("size %d: the window is %d x %d", size, w, h)
+			}
+			v := newView(int(float64(w)*dpi), int(float64(h)*dpi), dpi, header, size)
+			if v.ui != dpi {
+				t.Errorf("size %d, monitor scale %v: texts scaled by %v", size, dpi, v.ui)
+			}
+			side := v.scale * float64(size*tileSize)
+			if v.y+1 < header*dpi || v.x < 0 || v.x+side > float64(v.width)+1 || v.y+side > float64(v.height)+1 {
+				t.Errorf("size %d, monitor scale %v: the map is out of its place: %+v", size, dpi, v)
+			}
+		}
+	}
+	// In a window too narrow for the texts, they shrink instead of being cut.
+	if v := newView(minWidth/2, 600, 1, header, 10); v.ui != 0.5 {
+		t.Errorf("narrow window: texts scaled by %v", v.ui)
 	}
 }
 
@@ -206,12 +245,33 @@ func TestFullGames(t *testing.T) {
 					t.Errorf("%v, seed %d, turn %d: %d ghosts for %d dead units", sym, seed, w.TurnCount, killed, gone)
 				}
 				for _, u := range w.Units {
-					if p, ok := g.tileAt(g.tilePos(u.Position)); !ok || w.GetUnitAt(p) != u {
+					if p, ok := g.tileAt(tileMiddle(g, u.Position)); !ok || w.GetUnitAt(p) != u {
 						t.Errorf("%v, seed %d, turn %d: clicking the unit at %v misses it", sym, seed, w.TurnCount, u.Position)
 					}
 				}
 			}
 			w.Stop()
+		}
+	}
+}
+
+// The header fits in its width, and stops offering the pause and the next
+// turn once the game is over.
+func TestHeaderTexts(t *testing.T) {
+	w := emptyWorld(10)
+	defer w.Stop()
+	w.MapCfg.Seed, w.TurnCount, w.MaxTurns = maxSeed, maxTurns, maxTurns
+	g := testGame(w)
+	for _, finished := range []bool{false, true} {
+		g.result.Finished = finished
+		status, keys := g.headerTexts()
+		for _, text := range []string{status, keys} {
+			if n := 4 + len(text)*charWidth; n > minWidth {
+				t.Errorf("%q takes %d pixels out of %d", text, n, minWidth)
+			}
+		}
+		if offered := strings.Contains(keys, "pause") || strings.Contains(keys, "N tour"); offered == finished {
+			t.Errorf("finished = %v, but the keys are %q", finished, keys)
 		}
 	}
 }

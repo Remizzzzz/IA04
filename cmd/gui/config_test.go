@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"math/rand"
 	"slices"
 	"soldier/cmd/agents"
@@ -34,6 +35,9 @@ func TestSettingsStayInBounds(t *testing.T) {
 			t.Fatalf("click %d: %d rows, the screen has room for %d", i, len(rows), maxRows)
 		}
 		row := rows[rng.Intn(len(rows))]
+		if row.change == nil { // the seed has no arrows
+			continue
+		}
 		delta := 2*rng.Intn(2) - 1 // -1 or +1
 		// Several clicks in a row on the same button, to reach the bounds. The
 		// rows are built again each time, as the screen does.
@@ -119,5 +123,82 @@ func TestWrap(t *testing.T) {
 	want := []string{"cannot spawn", "52 units", "around here"}
 	if !slices.Equal(got, want) {
 		t.Errorf("wrap gives %q, want %q", got, want)
+	}
+}
+
+// A short press changes a value once; holding it crosses the largest range in
+// a few seconds.
+func TestHeldStep(t *testing.T) {
+	steps, at := 0, 0
+	for held := 0; steps < mapSizeMax-mapSizeMin; held++ {
+		if heldStep(held) {
+			steps++
+		}
+		if held == 20 && steps != 1 { // a third of a second
+			t.Errorf("a short press changes the value %d times", steps)
+		}
+		at = held
+	}
+	if at > 7*60 {
+		t.Errorf("crossing the map sizes takes %d ticks", at)
+	}
+}
+
+// The icons made by hand fill a whole tile with known colors, and every row
+// of the settings has an icon that exists.
+func TestSettingIcons(t *testing.T) {
+	for i, rows := range iconPixels {
+		if i < firstIcon {
+			t.Errorf("icon %d is numbered like a tile", i)
+		}
+		for y, row := range rows {
+			if len(row) != srcTile {
+				t.Errorf("icon %d, row %d: %d pixels", i, y, len(row))
+			}
+			for x := range len(row) {
+				if _, ok := iconColors[row[x]]; !ok && row[x] != '.' {
+					t.Errorf("icon %d, row %d: unknown color %q", i, y, row[x])
+				}
+			}
+		}
+	}
+	game := config.Default()
+	for _, r := range settingRows(&game) {
+		if _, ok := iconPixels[r.icon]; r.icon >= firstIcon && !ok {
+			t.Errorf("%s: icon %d doesn't exist", r.label, r.icon)
+		}
+	}
+}
+
+// The seed of the settings is the one played, and 0 picks a new one without
+// changing the setting.
+func TestSeedSetting(t *testing.T) {
+	game := config.Default()
+	seed := settingRows(&game)[len(settingRows(&game))-1]
+	if seed.label != seedLabel {
+		t.Fatal("the seed is not the last row: typing a digit selects another one")
+	}
+	if got := seed.value(); got != "" {
+		t.Errorf("the field shows %q at first, want it empty", got)
+	}
+	for _, d := range []int{0, 4, 2, 0, 7} {
+		game.Map.Seed = typeDigit(game.Map.Seed, d)
+	}
+	if game.Map.Seed != 4207 {
+		t.Fatalf("typing 04207 gives %d", game.Map.Seed)
+	}
+	w, err := newWorld(game)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Stop()
+	if w.MapCfg.Seed != 4207 {
+		t.Errorf("the game is played with seed %d, want 4207", w.MapCfg.Seed)
+	}
+	if got := typeDigit(maxSeed, 1); got != maxSeed {
+		t.Errorf("a tenth digit gives %d", got)
+	}
+	if n := len(fmt.Sprint(maxSeed))*charWidth + 16; n > seedField(0).Dx() {
+		t.Errorf("the longest seed takes %d pixels, more than its field", n)
 	}
 }

@@ -61,8 +61,8 @@ func (g *Game) drawEffects(screen *ebiten.Image) {
 		}
 	}
 	for _, s := range g.fx.shots {
-		x0, y0 := g.tileCenter(s.From)
-		x1, y1 := g.tileCenter(s.To)
+		x0, y0 := tileCenter(s.From)
+		x1, y1 := tileCenter(s.To)
 		if t < travelShare {
 			drawProjectile(screen, s, x0, y0, x1, y1, t/travelShare)
 		} else {
@@ -114,7 +114,7 @@ func (g *Game) drawGhost(screen *ebiten.Image, s world.Shot, t float32) {
 	if t >= travelShare {
 		fade = 1 - (t-travelShare)/(1-travelShare)
 	}
-	x, y := g.tilePos(s.To)
+	x, y := tilePos(s.To)
 	img := g.sprites.tile(unitTile(teamOf(s.TargetSide), s.Target))
 	op := &ebiten.DrawImageOptions{}
 	unitGeoM(op, x, y, g.fx.facing[s.To])
@@ -123,9 +123,9 @@ func (g *Game) drawGhost(screen *ebiten.Image, s world.Shot, t float32) {
 	screen.DrawImage(img, op)
 }
 
-// tileCenter is the screen position of the center of the tile at p.
-func (g *Game) tileCenter(p geometry.Pos) (float32, float32) {
-	x, y := g.tilePos(p)
+// tileCenter is the center of the tile at p on the map's image.
+func tileCenter(p geometry.Pos) (float32, float32) {
+	x, y := tilePos(p)
 	return float32(x + tileSize/2), float32(y + tileSize/2)
 }
 
