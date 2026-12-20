@@ -1,8 +1,10 @@
 package gui
 
 import (
+	"errors"
 	"fmt"
 	"math/rand/v2"
+	"strings"
 
 	"soldier/cmd/agents"
 	"soldier/cmd/config"
@@ -52,13 +54,31 @@ func maxArmiesFor(s geometry.Symmetry) int {
 func newWorld(game config.Game) (w *world.World, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			w, err = nil, fmt.Errorf("%v", r)
+			w, err = nil, errors.New(spawnError(fmt.Sprint(r)))
 		}
 	}()
 	if game.Map.Seed == 0 {
 		game.Map.Seed = rand.Int64N(1_000_000) + 1 // same range as the command line
 	}
 	return sim.NewGame(game), nil
+}
+
+// spawnError says in French why the world package refused a game, and what to
+// change. The numbers are read from its message. No accents: DebugPrint can't
+// draw them.
+func spawnError(message string) string {
+	const advice = "Agrandir la carte, ou mettre moins d'obstacles ou d'unites."
+	var units, x, y, free int
+	if n, _ := fmt.Sscanf(message, "cannot spawn %d units around (%d, %d): only %d reachable", &units, &x, &y, &free); n == 4 {
+		return fmt.Sprintf("pas assez de place pour une armee de %d unites (%d cases libres). %s", units, free, advice)
+	}
+	if n, _ := fmt.Sscanf(message, "cannot spawn an army of %d units", &units); n == 1 {
+		return fmt.Sprintf("pas assez de place pour toutes les armees de %d unites. %s", units, advice)
+	}
+	if strings.HasPrefix(message, "cannot generate map") || strings.HasPrefix(message, "Map has no free tiles") {
+		return "la carte n'a aucune case libre. Mettre moins d'obstacles."
+	}
+	return "erreur inattendue (" + message + ")"
 }
 
 // soldiers counts the units of each of unitTypes in a composition, the

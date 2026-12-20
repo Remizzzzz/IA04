@@ -7,6 +7,7 @@ import (
 	"soldier/cmd/agents"
 	"soldier/cmd/config"
 	"soldier/cmd/geometry"
+	"strings"
 	"testing"
 )
 
@@ -200,5 +201,41 @@ func TestSeedSetting(t *testing.T) {
 	}
 	if n := len(fmt.Sprint(maxSeed))*charWidth + 16; n > seedField(0).Dx() {
 		t.Errorf("the longest seed takes %d pixels, more than its field", n)
+	}
+}
+
+// The errors the world package really gives are shown in French, whatever the
+// symmetry, with characters DebugPrint can draw.
+func TestErrorsInFrench(t *testing.T) {
+	for _, sym := range symmetries {
+		game := config.Default()
+		game.Map.Size = mapSizeMin
+		game.Map.Symmetry = sym
+		game.Composition = composition(agents.Tank, [3]int{50, 50, 50})
+		_, err := newWorld(game)
+		if err == nil {
+			t.Errorf("%v: 151 units per army fit on a %dx%d map", sym, mapSizeMin, mapSizeMin)
+			continue
+		}
+		got := err.Error()
+		if !strings.HasPrefix(got, "pas assez de place") || !strings.Contains(got, "151 unites") {
+			t.Errorf("%v: the error is %q", sym, got)
+		}
+		for _, c := range got {
+			if c < ' ' || c > '~' {
+				t.Errorf("%q contains %q, which DebugPrint can't draw", got, c)
+			}
+		}
+	}
+
+	// A map made only of obstacles, which the settings don't allow.
+	game := config.Default()
+	game.Map.ObstacleFrequency = 100
+	if _, err := newWorld(game); err == nil || !strings.HasPrefix(err.Error(), "la carte n'a aucune case libre") {
+		t.Errorf("only obstacles: the error is %v", err)
+	}
+	// An unknown error keeps its message, to be able to look for it.
+	if got := spawnError("boom"); got != "erreur inattendue (boom)" {
+		t.Errorf("unknown error: %q", got)
 	}
 }

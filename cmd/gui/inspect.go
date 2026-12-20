@@ -2,13 +2,14 @@ package gui
 
 import (
 	"fmt"
+	"image"
 	"image/color"
+	"image/draw"
 	"math"
 	"slices"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
-	"github.com/hajimehoshi/ebiten/v2/inpututil"
 	"github.com/hajimehoshi/ebiten/v2/vector"
 
 	"soldier/cmd/agents"
@@ -27,14 +28,11 @@ var (
 	cardColor   = color.NRGBA{20, 20, 26, 225}
 )
 
-// updatePick selects the unit under a left click on the map.
-func (g *Game) updatePick() {
-	if !inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) {
-		return
-	}
-	p, ok := g.tileAt(ebiten.CursorPosition())
+// pick selects the unit under the screen point at.
+func (g *Game) pick(at image.Point) {
+	p, ok := g.tileAt(at.X, at.Y)
 	if !ok {
-		return // a click on the header keeps the selection
+		return // next to the map: keeps the selection
 	}
 	g.picked = g.w.GetUnitAt(p) // nil on an empty tile: closes the card
 }
@@ -52,27 +50,34 @@ func (g *Game) drawPickZones(screen *ebiten.Image) {
 	if !g.pickedAlive() {
 		return
 	}
-	u := g.picked
-	seen := make(map[geometry.Pos]bool)
-	for _, p := range g.w.GetVisibleTiles(u.Position, u.VisionRange) {
-		seen[p] = true
-	}
 	size := len(g.w.Grid)
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			p := geometry.Pos{X: x, Y: y}
-			sx, sy := tilePos(p)
-			switch {
-			case !seen[p]:
-				g.fillRect(screen, sx, sy, tileSize, tileSize, fogColor)
-			// The same test as the world's: a target must be seen and within
-			// ShootingRange (distance rounded down).
-			case p != u.Position && u.ShootingRange > 0 &&
-				geometry.EuclidianDistance(u.Position, p) <= u.ShootingRange:
-				g.fillRect(screen, sx, sy, tileSize, tileSize, rangeColor)
-			}
+	g.zones = canvas(g.zones, size, size)
+	g.zones.WritePixels(g.pickZones())
+
+	// One pixel per tile, enlarged: much faster than a rectangle per tile.
+	op := &ebiten.DrawImageOptions{}
+	op.GeoM.Scale(tileSize, tileSize)
+	g.view.toScreen(op)
+	op.Filter = ebiten.FilterNearest
+	screen.DrawImage(g.zones, op)
+}
+
+// pickZones gives the color to lay over each tile for the selected unit, as
+// the pixels of a size x size image.
+func (g *Game) pickZones() []byte {
+	u, size := g.picked, len(g.w.Grid)
+	img := image.NewRGBA(image.Rect(0, 0, size, size))
+	draw.Draw(img, img.Bounds(), image.NewUniform(fogColor), image.Point{}, draw.Src)
+	for _, p := range g.w.GetVisibleTiles(u.Position, u.VisionRange) {
+		// The same test as the world's: a target must be seen and within
+		// ShootingRange (distance rounded down).
+		if p != u.Position && u.ShootingRange > 0 && geometry.EuclidianDistance(u.Position, p) <= u.ShootingRange {
+			img.Set(p.X, p.Y, rangeColor)
+		} else {
+			img.Set(p.X, p.Y, color.Transparent)
 		}
 	}
+	return img.Pix
 }
 
 // drawPickMarks frames the selected unit and marks its army's target where
@@ -83,15 +88,18 @@ func (g *Game) drawPickMarks(screen *ebiten.Image) {
 	}
 	u := g.picked
 	if s, ok := g.armyTarget(u); ok {
-		cx, cy := tileCenter(s.Position)
-		ux, uy := tileCenter(u.Position)
-		vector.StrokeLine(screen, ux, uy, cx, cy, 1, withAlpha(targetColor, 120), true)
-		vector.StrokeCircle(screen, cx, cy, tileSize/2-2, 2, targetColor, true)
-		vector.StrokeLine(screen, cx-8, cy, cx+8, cy, 2, targetColor, true)
-		vector.StrokeLine(screen, cx, cy-8, cx, cy+8, 2, targetColor, true)
+		cx, cy := g.tileCenter(s.Position)
+		ux, uy := g.tileCenter(u.Position)
+		k := g.effectScale()
+		vector.StrokeLine(screen, ux, uy, cx, cy, max(1, k), withAlpha(targetColor, 120), true)
+		vector.StrokeCircle(screen, cx, cy, (tileSize/2-2)*k, 2*k, targetColor, true)
+		vector.StrokeLine(screen, cx-8*k, cy, cx+8*k, cy, 2*k, targetColor, true)
+		vector.StrokeLine(screen, cx, cy-8*k, cx, cy+8*k, 2*k, targetColor, true)
 	}
-	x, y := tilePos(u.Position)
-	g.drawCorners(screen, x, y, tileSize, pickColor)
+	// Around the tile, but never too small to be found on a big map.
+	cx, cy := g.tileCenter(u.Position)
+	side := int(math.Round(max(tileSize*g.view.scale, 14*g.view.ui)))
+	g.drawCorners(screen, int(cx)-side/2, int(cy)-side/2, side, side, side/4, max(1, side/16), pickColor)
 }
 
 // armyTarget is what the unit's army knows of the enemy it hunts.
@@ -103,19 +111,18 @@ func (g *Game) armyTarget(u *agents.Unit) (agents.Sighting, bool) {
 	return s, ok
 }
 
-// drawCorners draws four corner brackets around a size x size square at (x, y).
-func (g *Game) drawCorners(screen *ebiten.Image, x, y, size int, c color.Color) {
-	const arm, thick = 12, 3
+// drawCorners draws four corner brackets around a w x h rectangle at (x, y).
+func (g *Game) drawCorners(screen *ebiten.Image, x, y, w, h, arm, thick int, c color.Color) {
 	for _, corner := range [][2]int{{0, 0}, {1, 0}, {0, 1}, {1, 1}} {
-		cx, cy := x+corner[0]*(size-arm), y+corner[1]*(size-thick)
+		cx, cy := x+corner[0]*(w-arm), y+corner[1]*(h-thick)
 		g.fillRect(screen, cx, cy, arm, thick, c) // horizontal arm
-		cx, cy = x+corner[0]*(size-thick), y+corner[1]*(size-arm)
+		cx, cy = x+corner[0]*(w-thick), y+corner[1]*(h-arm)
 		g.fillRect(screen, cx, cy, thick, arm, c) // vertical arm
 	}
 }
 
 // drawPickCard writes the selected unit's stats in a card, in the corner of
-// the map farthest from the unit so it doesn't hide it. The card is drawn on
+// the visible map farthest from the unit so it doesn't hide it. The card is drawn on
 // its own image, scaled like the header: it stays readable on a big map.
 func (g *Game) drawPickCard(screen *ebiten.Image) {
 	if g.picked == nil {
@@ -132,7 +139,7 @@ func (g *Game) drawPickCard(screen *ebiten.Image) {
 	g.cardImg = canvas(g.cardImg, w, h)
 	team := teamOf(g.picked.Allegiance)
 	g.fillRect(g.cardImg, 0, 0, w, h, cardColor)
-	g.drawCorners(g.cardImg, 0, 0, min(w, h), pickColor)
+	g.drawCorners(g.cardImg, 0, 0, w, h, 12, 3, pickColor)
 	alpha := float32(1)
 	if !g.pickedAlive() {
 		alpha = 0.4
@@ -142,14 +149,17 @@ func (g *Game) drawPickCard(screen *ebiten.Image) {
 		ebitenutil.DebugPrintAt(g.cardImg, l, pad+srcTile+pad, pad+i*lineHeight)
 	}
 
-	size, v := len(g.w.Grid), g.view
-	side := v.scale * float64(size*tileSize)
-	x, y := v.x+pad*v.ui, v.y+pad*v.ui
-	if g.picked.Position.X < size/2 {
-		x = v.x + side - float64(w+pad)*v.ui
+	v := g.view
+	side := v.scale * float64(v.size*tileSize)
+	left, right := max(0, v.x), min(float64(v.width), v.x+side)
+	top, bottom := max(v.top, v.y), min(float64(v.height), v.y+side)
+	x, y := left+pad*v.ui, top+pad*v.ui
+	ux, uy := g.tileCenter(g.picked.Position)
+	if float64(ux) < (left+right)/2 {
+		x = right - float64(w+pad)*v.ui
 	}
-	if g.picked.Position.Y < size/2 {
-		y = v.y + side - float64(h+pad)*v.ui
+	if float64(uy) < (top+bottom)/2 {
+		y = bottom - float64(h+pad)*v.ui
 	}
 	drawScaled(screen, g.cardImg, math.Floor(x), math.Floor(y), v.ui)
 }

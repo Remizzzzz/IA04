@@ -75,7 +75,9 @@ type Game struct {
 	picked     *agents.Unit          // unit clicked on, shown in a card (see inspect.go)
 	header     int                   // height of the text above the map, in text pixels
 	view       view                  // where the map was last drawn (see view.go)
-	mapImg     *ebiten.Image         // the map at full size
+	drag       drag                  // the mouse moving the map (see camera.go)
+	terrain    *ebiten.Image         // the whole map without the units, srcTile pixels per tile
+	zones      *ebiten.Image         // what the selected unit sees, one pixel per tile
 	headerImg  *ebiten.Image         // the texts above the map
 	cardImg    *ebiten.Image         // the card of the selected unit
 }
@@ -130,10 +132,12 @@ func (g *Game) startGame() {
 	for _, a := range w.Armies {
 		g.roster = append(g.roster, armyEntry{a.Allegiance, a.Strategy, len(a.Soldiers)})
 	}
-	// Lines: the turn, one per army, the result and the keys.
-	g.header = (len(g.roster)+3)*lineHeight + 4
+	// Lines: the turn, one per army, the result and two of keys.
+	g.header = (len(g.roster)+4)*lineHeight + 4
 	g.screen = playScreen
-	g.view = view{} // a click counts only once this map is on the screen
+	g.view = view{} // the whole map; a click counts only once it is on the screen
+	g.drag = drag{}
+	g.drawTerrain()
 	mw, mh := ebiten.Monitor().Size()
 	ebiten.SetWindowSize(playWindow(0.9*float64(mw), 0.85*float64(mh), g.header, len(w.Grid)))
 }
@@ -187,8 +191,8 @@ func (g *Game) Layout(width, height int) (int, int) {
 
 // updatePlay handles the keys and plays a turn when it's time. Keys: Space =
 // pause, N = one turn, Up/Down = speed, R = new game, Escape = settings. A
-// click on a unit selects it. Once the game is over, only R, Escape and the
-// click still work.
+// click on a unit selects it, and the camera has its own keys (see camera.go).
+// Once the game is over, only R, Escape, the click and the camera still work.
 func (g *Game) updatePlay() {
 	if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
 		g.openSettings()
@@ -198,7 +202,9 @@ func (g *Game) updatePlay() {
 		g.startGame()
 		return
 	}
-	g.updatePick()
+	if g.updateCamera() {
+		g.pick(cursor())
+	}
 	if g.result.Finished {
 		return
 	}
@@ -235,13 +241,12 @@ func (g *Game) updatePlay() {
 // drawPlay places the map, the header and the card of the selected unit on
 // the screen.
 func (g *Game) drawPlay(screen *ebiten.Image) {
-	size := len(g.w.Grid)
 	b := screen.Bounds()
-	g.view = newView(b.Dx(), b.Dy(), ebiten.Monitor().DeviceScaleFactor(), g.header, size)
+	// The same camera, in a window that may have been resized.
+	g.view = newView(b.Dx(), b.Dy(), ebiten.Monitor().DeviceScaleFactor(), g.header, len(g.w.Grid), g.view.cam)
 
-	g.mapImg = canvas(g.mapImg, size*tileSize, size*tileSize)
-	g.drawMap(g.mapImg)
-	drawScaled(screen, g.mapImg, g.view.x, g.view.y, g.view.scale)
+	// Drawing on a part of the screen cuts what goes out of it.
+	g.drawMap(screen.SubImage(g.view.area()).(*ebiten.Image))
 
 	g.headerImg = canvas(g.headerImg, minWidth, g.header)
 	g.drawHeader(g.headerImg)
@@ -252,12 +257,10 @@ func (g *Game) drawPlay(screen *ebiten.Image) {
 
 // drawMap renders the terrain, the units, and what the selected unit sees.
 func (g *Game) drawMap(screen *ebiten.Image) {
-	size := len(g.w.Grid)
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			g.drawTile(screen, geometry.Pos{X: x, Y: y})
-		}
-	}
+	op := &ebiten.DrawImageOptions{}
+	op.GeoM.Scale(spriteScale, spriteScale)
+	g.view.toScreen(op)
+	screen.DrawImage(g.terrain, op)
 	g.drawPickZones(screen)
 	for _, u := range g.w.Units {
 		g.drawUnit(screen, u)
@@ -266,16 +269,28 @@ func (g *Game) drawMap(screen *ebiten.Image) {
 	g.drawPickMarks(screen)
 }
 
-// tilePos is the position of the tile at p on the map's image.
+// tilePos is the position of the tile at p, in map pixels.
 func tilePos(p geometry.Pos) (int, int) {
 	return p.X * tileSize, p.Y * tileSize
+}
+
+// drawTerrain draws the ground and the obstacles once per game, as they never
+// change: drawing every tile of a big map at each frame would be slow.
+func (g *Game) drawTerrain() {
+	size := len(g.w.Grid)
+	g.terrain = canvas(g.terrain, size*srcTile, size*srcTile)
+	for y := range size {
+		for x := range size {
+			g.drawTile(g.terrain, geometry.Pos{X: x, Y: y})
+		}
+	}
 }
 
 // drawTile draws grass, plus a tree or a mound on obstacles. The variant
 // depends only on the position, so the map doesn't flicker from one frame to
 // the next and two symmetric maps don't look identical.
-func (g *Game) drawTile(screen *ebiten.Image, p geometry.Pos) {
-	x, y := tilePos(p)
+func (g *Game) drawTile(terrain *ebiten.Image, p geometry.Pos) {
+	x, y := p.X*srcTile, p.Y*srcTile
 	h := tileHash(p)
 	grass := tileGrassPlain
 	switch {
@@ -284,11 +299,11 @@ func (g *Game) drawTile(screen *ebiten.Image, p geometry.Pos) {
 	case h%10 >= 6:
 		grass = tileGrassTufts
 	}
-	g.drawSprite(screen, g.sprites.tile(grass), x, y, spriteScale, 1)
+	g.drawSprite(terrain, g.sprites.tile(grass), x, y, 1, 1)
 
 	if g.w.IsObstacle(p) {
 		decor := []int{tileTree, tileTrees, tileMound}[(h/10)%3]
-		g.drawSprite(screen, g.sprites.tile(decor), x, y, spriteScale, 1)
+		g.drawSprite(terrain, g.sprites.tile(decor), x, y, 1, 1)
 	}
 }
 
@@ -299,7 +314,7 @@ func (g *Game) drawUnit(screen *ebiten.Image, u *agents.Unit) {
 	team := teamOf(u.Allegiance)
 
 	if u.UnitType == agents.Sniper {
-		g.drawSprite(screen, g.sprites.tile(tileReticle), x, y, spriteScale, 0.6)
+		g.drawUnitSprite(screen, g.sprites.tile(tileReticle), x, y, false, 0.6)
 	}
 	// Soldiers bob up and down, not all at once: each starts at a different
 	// step. Tanks stay still.
@@ -310,7 +325,10 @@ func (g *Game) drawUnit(screen *ebiten.Image, u *agents.Unit) {
 	g.drawUnitSprite(screen, g.sprites.tile(unitTile(team, u.UnitType)), x, y-bob, g.facingLeft[u], 1)
 
 	if u.Army != nil && u.Army.General == u {
-		g.drawSprite(screen, g.sprites.tile(team.flag), x+tileSize-srcTile, y, 1, 1)
+		op := &ebiten.DrawImageOptions{}
+		op.GeoM.Translate(float64(x+tileSize-srcTile), float64(y))
+		g.view.toScreen(op)
+		screen.DrawImage(g.sprites.tile(team.flag), op)
 	}
 	g.drawHealthBar(screen, u, x, y)
 }
@@ -336,7 +354,7 @@ func (g *Game) drawHealthBar(screen *ebiten.Image, u *agents.Unit, x, y int) {
 	}
 	const width, height, margin = tileSize - 8, 5, 4
 	bx, by := x+margin, y+tileSize-height-1
-	g.fillRect(screen, bx-1, by-1, width+2, height+2, color.RGBA{40, 30, 40, 255})
+	g.fillMapRect(screen, bx-1, by-1, width+2, height+2, color.RGBA{40, 30, 40, 255})
 	// Clamped: a unit is removed as soon as its life points reach 0, but a
 	// negative ratio would draw the bar backwards.
 	ratio := min(1, max(0, float64(u.LifePoints)/float64(u.MaxLifePoints)))
@@ -347,7 +365,7 @@ func (g *Game) drawHealthBar(screen *ebiten.Image, u *agents.Unit, x, y int) {
 	case ratio <= 0.67:
 		c = color.RGBA{240, 170, 40, 255}
 	}
-	g.fillRect(screen, bx, by, int(float64(width)*ratio), height, c)
+	g.fillMapRect(screen, bx, by, int(float64(width)*ratio), height, c)
 }
 
 // liveArmy returns the army with this allegiance, or nil once the world has
@@ -361,7 +379,10 @@ func (g *Game) liveArmy(allegiance int) *agents.Army {
 	return nil
 }
 
-// headerTexts is the first and the last line of the header: the state of the
+// cameraKeys is the second line of keys.
+const cameraKeys = "E/A ou molette zoom | ZQSD ou glisser deplacer | C carte entiere"
+
+// headerTexts is the first and the last but one line of the header: the state of the
 // game and the keys that work. The speed and its keys mean nothing once the
 // game is over.
 func (g *Game) headerTexts() (status, keys string) {
@@ -407,6 +428,7 @@ func (g *Game) drawHeader(screen *ebiten.Image) {
 	}
 	line++
 	ebitenutil.DebugPrintAt(screen, keys, 4, line*lineHeight)
+	ebitenutil.DebugPrintAt(screen, cameraKeys, 4, (line+1)*lineHeight)
 }
 
 // drawSprite draws img with its top-left corner at (x, y), scaled and with
@@ -424,6 +446,7 @@ func (g *Game) drawSprite(dst, img *ebiten.Image, x, y int, scale float64, alpha
 func (g *Game) drawUnitSprite(dst, img *ebiten.Image, x, y int, left bool, alpha float32) {
 	op := &ebiten.DrawImageOptions{}
 	unitGeoM(op, x, y, left)
+	g.view.toScreen(op)
 	op.ColorScale.ScaleAlpha(alpha)
 	dst.DrawImage(img, op)
 }
@@ -447,6 +470,14 @@ func (g *Game) fillRect(dst *ebiten.Image, x, y, w, h int, c color.Color) {
 	op.GeoM.Translate(float64(x), float64(y))
 	op.ColorScale.ScaleWithColor(c)
 	dst.DrawImage(g.pixel, op)
+}
+
+// fillMapRect is fillRect in map pixels.
+func (g *Game) fillMapRect(screen *ebiten.Image, x, y, w, h int, c color.Color) {
+	v := g.view
+	x0, y0 := math.Round(v.x+float64(x)*v.scale), math.Round(v.y+float64(y)*v.scale)
+	x1, y1 := math.Round(v.x+float64(x+w)*v.scale), math.Round(v.y+float64(y+h)*v.scale)
+	g.fillRect(screen, int(x0), int(y0), int(x1-x0), int(y1-y0), c)
 }
 
 // tileHash mixes the coordinates into a stable pseudo-random number.

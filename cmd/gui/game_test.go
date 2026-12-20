@@ -18,8 +18,8 @@ import (
 
 // testGame is a Game on its play screen, as startGame leaves it, without a window.
 func testGame(w *world.World) *Game {
-	g := &Game{w: w, screen: playScreen, speedIdx: 2, header: 5*lineHeight + 4}
-	g.view = newView(minWidth, 600, 1, g.header, len(w.Grid))
+	g := &Game{w: w, screen: playScreen, speedIdx: 2, header: 6*lineHeight + 4}
+	g.view = newView(minWidth, 600, 1, g.header, len(w.Grid), camera{})
 	g.initFacing()
 	return g
 }
@@ -102,7 +102,7 @@ func TestClickFindsTile(t *testing.T) {
 	for _, size := range []int{8, 10, 20, 100} {
 		for _, win := range windows {
 			g := testGame(emptyWorld(size))
-			g.view = newView(win.w, win.h, win.dpi, g.header, size)
+			g.view = newView(win.w, win.h, win.dpi, g.header, size, camera{})
 			for y := range size {
 				for x := range size {
 					p := geometry.Pos{X: x, Y: y}
@@ -128,14 +128,14 @@ func TestClickFindsTile(t *testing.T) {
 // The texts have the same size on every map, and the map never covers the
 // header nor leaves the window.
 func TestHeaderKeepsItsSize(t *testing.T) {
-	const header = 7*lineHeight + 4 // four armies
+	const header = 8*lineHeight + 4 // four armies
 	for _, dpi := range []float64{1, 1.25, 1.5, 2} {
 		for _, size := range []int{mapSizeMin, 10, 30, 100, mapSizeMax} {
 			w, h := playWindow(1700, 900, header, size)
 			if float64(w) > 1700 || h > 900 {
 				t.Errorf("size %d: the window is %d x %d", size, w, h)
 			}
-			v := newView(int(float64(w)*dpi), int(float64(h)*dpi), dpi, header, size)
+			v := newView(int(float64(w)*dpi), int(float64(h)*dpi), dpi, header, size, camera{})
 			if v.ui != dpi {
 				t.Errorf("size %d, monitor scale %v: texts scaled by %v", size, dpi, v.ui)
 			}
@@ -146,7 +146,7 @@ func TestHeaderKeepsItsSize(t *testing.T) {
 		}
 	}
 	// In a window too narrow for the texts, they shrink instead of being cut.
-	if v := newView(minWidth/2, 600, 1, header, 10); v.ui != 0.5 {
+	if v := newView(minWidth/2, 600, 1, header, 10, camera{}); v.ui != 0.5 {
 		t.Errorf("narrow window: texts scaled by %v", v.ui)
 	}
 }
@@ -265,7 +265,7 @@ func TestHeaderTexts(t *testing.T) {
 	for _, finished := range []bool{false, true} {
 		g.result.Finished = finished
 		status, keys := g.headerTexts()
-		for _, text := range []string{status, keys} {
+		for _, text := range []string{status, keys, cameraKeys} {
 			if n := 4 + len(text)*charWidth; n > minWidth {
 				t.Errorf("%q takes %d pixels out of %d", text, n, minWidth)
 			}
