@@ -21,6 +21,10 @@ func TestTargetMark(t *testing.T) {
 	if g.updateTargets(); len(g.targets) != 0 {
 		t.Errorf("targets before the first turn: %+v", g.targets)
 	}
+	g.picked = hunter
+	if card := strings.Join(g.pickLines(), "\n"); !strings.Contains(card, "Cible : aucune (exploration)") {
+		t.Errorf("S2 army without a target, card:\n%s", card)
+	}
 
 	w.Turn()
 	g.updateTargets()

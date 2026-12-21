@@ -74,6 +74,7 @@ type Game struct {
 	targets    []targetMark          // common target of each army (see targets.go)
 	facingLeft map[*agents.Unit]bool // units drawn mirrored (see facing.go)
 	picked     *agents.Unit          // unit clicked on, shown in a card (see inspect.go)
+	showKnown  bool                  // K: show the map the selected unit knows, not what it sees
 	header     int                   // height of the text above the map, in text pixels
 	view       view                  // where the map was last drawn (see view.go)
 	drag       drag                  // the mouse moving the map (see camera.go)
@@ -130,6 +131,7 @@ func (g *Game) startGame() {
 	g.initFacing()
 	g.updateTargets()
 	g.picked = nil
+	g.showKnown = false
 	g.roster = g.roster[:0]
 	for _, a := range w.Armies {
 		g.roster = append(g.roster, armyEntry{a.Allegiance, a.Strategy, len(a.Soldiers)})
@@ -193,8 +195,9 @@ func (g *Game) Layout(width, height int) (int, int) {
 
 // updatePlay handles the keys and plays a turn when it's time. Keys: Space =
 // pause, N = one turn, Up/Down = speed, R = new game, Escape = settings. A
-// click on a unit selects it, and the camera has its own keys (see camera.go).
-// Once the game is over, only R, Escape, the click and the camera still work.
+// click on a unit selects it, K switches what its card shows on the map, and
+// the camera has its own keys (see camera.go). Once the game is over, only R,
+// Escape, the click, K and the camera still work.
 func (g *Game) updatePlay() {
 	if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
 		g.openSettings()
@@ -206,6 +209,9 @@ func (g *Game) updatePlay() {
 	}
 	if g.updateCamera() {
 		g.pick(cursor())
+	}
+	if inpututil.IsKeyJustPressed(ebiten.KeyK) {
+		g.showKnown = !g.showKnown
 	}
 	if g.result.Finished {
 		return

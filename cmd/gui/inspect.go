@@ -18,13 +18,15 @@ import (
 
 // Clicking a unit selects it: the map shows what it sees and where it can
 // shoot, a line leads to its army's target, and a card lists its stats. Clicking
-// a tile without a unit closes the card.
+// a tile without a unit closes the card. K shows instead the map the unit knows
+// (its army's shared one, or its own in S0), and back.
 
 var (
-	pickColor  = color.NRGBA{255, 230, 90, 255} // frame around the selected unit
-	fogColor   = color.NRGBA{0, 0, 0, 110}      // over the tiles it doesn't see
-	rangeColor = color.NRGBA{255, 40, 40, 75}   // over the tiles it could shoot at
-	cardColor  = color.NRGBA{20, 20, 26, 225}
+	pickColor    = color.NRGBA{255, 230, 90, 255} // frame around the selected unit
+	fogColor     = color.NRGBA{0, 0, 0, 110}      // over the tiles it doesn't see
+	rangeColor   = color.NRGBA{255, 40, 40, 75}   // over the tiles it could shoot at
+	unknownColor = color.NRGBA{0, 0, 0, 170}      // with K, over the tiles its map doesn't know
+	cardColor    = color.NRGBA{20, 20, 26, 225}
 )
 
 // pick selects the unit under the screen point at.
@@ -62,10 +64,18 @@ func (g *Game) drawPickZones(screen *ebiten.Image) {
 }
 
 // pickZones gives the color to lay over each tile for the selected unit, as
-// the pixels of a size x size image.
+// the pixels of a size x size image: what it sees and reaches, or with K the
+// tiles its map knows.
 func (g *Game) pickZones() []byte {
 	u, size := g.picked, len(g.w.Grid)
 	img := image.NewRGBA(image.Rect(0, 0, size, size))
+	if g.showKnown {
+		draw.Draw(img, img.Bounds(), image.NewUniform(unknownColor), image.Point{}, draw.Src)
+		for p := range u.Knowledge() {
+			img.Set(p.X, p.Y, color.Transparent)
+		}
+		return img.Pix
+	}
 	draw.Draw(img, img.Bounds(), image.NewUniform(fogColor), image.Point{}, draw.Src)
 	for _, p := range g.w.GetVisibleTiles(u.Position, u.VisionRange) {
 		// The same test as the world's: a target must be seen and within
@@ -170,6 +180,9 @@ func (g *Game) pickLines() []string {
 	if a := u.Army; a != nil {
 		lines = append(lines, fmt.Sprintf("%s, %s", a.Strategy, planName(a.CurrentPlan)))
 		target := "Cible : aucune (exploration)"
+		if !huntsTogether(a.Strategy) {
+			target = "Cible : pas de cible commune" // each soldier picks its own
+		}
 		if m, ok := g.targetOf(u.Allegiance); ok {
 			format := "Cible : %s en (%d, %d)"
 			if !m.seen {
@@ -180,10 +193,28 @@ func (g *Game) pickLines() []string {
 		lines = append(lines, target)
 	}
 	size := len(g.w.Grid)
-	lines = append(lines,
-		fmt.Sprintf("Carte connue : %d / %d cases", len(u.Knowledge()), size*size),
-		"Sombre : hors de vue | rouge : a portee")
-	return lines
+	whose, never := "unite seule", "Sombre : jamais vue par l'unite"
+	if sharesMap(u) {
+		whose, never = fmt.Sprintf("armee %d", u.Allegiance), "Sombre : jamais vue par l'armee"
+	}
+	lines = append(lines, fmt.Sprintf("Carte connue (%s) : %d / %d cases", whose, len(u.Knowledge()), size*size))
+	if g.showKnown {
+		return append(lines, never, "K : revoir la vision")
+	}
+	return append(lines, "Sombre : cachee | normal : vue | rouge : a portee", "K : voir la carte connue")
+}
+
+// huntsTogether reports whether the army picks one enemy for all its soldiers
+// (S2, S3). In S0 and S1 each soldier chooses its own, so an army without a
+// target isn't necessarily exploring.
+func huntsTogether(s agents.ArmyStrategy) bool {
+	return s == agents.S2FocusFire || s == agents.S3Cohesion
+}
+
+// sharesMap reports whether u plans with its army's shared map (S1, S2, S3)
+// rather than its own (S0): the same test as Unit.Knowledge.
+func sharesMap(u *agents.Unit) bool {
+	return u.Strategy == agents.Coordinated && u.Army != nil && u.Army.SharesIntel()
 }
 
 // planName translates what the army is set on doing.

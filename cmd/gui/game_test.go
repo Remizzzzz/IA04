@@ -275,3 +275,70 @@ func TestHeaderTexts(t *testing.T) {
 		}
 	}
 }
+
+// With K, the map shows the tiles the selected unit knows: its army's shared
+// map in S1 (tiles seen by a soldier far away included), its own in S0. The
+// card says whose map it is.
+func TestKnownMap(t *testing.T) {
+	const size = 20
+	w := emptyWorld(size)
+	defer w.Stop()
+	near := w.SpawnAlliedAt(agents.Coordinated, 1, geometry.Pos{X: 2, Y: 2}, agents.Infantry)
+	far := w.SpawnAlliedAt(agents.Coordinated, 1, geometry.Pos{X: 17, Y: 2}, agents.Infantry)
+	alone := w.SpawnAlliedAt(agents.Coordinated, 2, geometry.Pos{X: 10, Y: 17}, agents.Infantry)
+	near.Army.Strategy, alone.Army.Strategy = agents.S1SharedIntel, agents.S0Individual
+	w.Turn()
+	g := testGame(w)
+	g.showKnown = true
+
+	for _, c := range []struct {
+		u      *agents.Unit
+		whose  string
+		shared bool
+	}{{near, "armee 1", true}, {alone, "unite seule", false}} {
+		g.picked = c.u
+		known := c.u.Knowledge()
+		if c.shared != (len(known) == len(c.u.Army.Known) && len(known) > len(c.u.Known)) {
+			t.Errorf("%s: %d tiles known, %d by the army, %d by the unit", c.whose, len(known), len(c.u.Army.Known), len(c.u.Known))
+		}
+		if _, ok := known[far.Position]; ok != c.shared {
+			t.Errorf("%s: knows the tile of the far soldier = %v", c.whose, ok)
+		}
+		img := &image.RGBA{Pix: g.pickZones(), Stride: 4 * size, Rect: image.Rect(0, 0, size, size)}
+		for y := range size {
+			for x := range size {
+				var want color.Color = unknownColor
+				if _, ok := known[geometry.Pos{X: x, Y: y}]; ok {
+					want = color.Transparent
+				}
+				if got := img.RGBAAt(x, y); got != color.RGBAModel.Convert(want) {
+					t.Fatalf("%s, tile (%d, %d): %v, want %v", c.whose, x, y, got, want)
+				}
+			}
+		}
+		card := strings.Join(g.pickLines(), "\n")
+		if !strings.Contains(card, "Carte connue ("+c.whose+")") || !strings.Contains(card, "K : revoir la vision") ||
+			!strings.Contains(card, "Cible : pas de cible commune") {
+			t.Errorf("card of the %s map:\n%s", c.whose, card)
+		}
+	}
+
+	g.showKnown = false
+	if card := strings.Join(g.pickLines(), "\n"); !strings.Contains(card, "normal : vue") || !strings.Contains(card, "K : voir la carte connue") {
+		t.Errorf("card without K:\n%s", card)
+	}
+
+	// Without a target, only the armies that hunt together are exploring.
+	g.picked = near
+	for strategy, want := range map[agents.ArmyStrategy]string{
+		agents.S0Individual:  "pas de cible commune",
+		agents.S1SharedIntel: "pas de cible commune",
+		agents.S2FocusFire:   "aucune (exploration)",
+		agents.S3Cohesion:    "aucune (exploration)",
+	} {
+		near.Army.Strategy = strategy
+		if card := strings.Join(g.pickLines(), "\n"); !strings.Contains(card, "Cible : "+want) {
+			t.Errorf("%v without a target, card:\n%s", strategy, card)
+		}
+	}
+}
