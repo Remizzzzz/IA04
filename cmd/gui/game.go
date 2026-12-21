@@ -71,6 +71,7 @@ type Game struct {
 	ticks      int
 	roster     []armyEntry           // every army of the game, dead ones included
 	fx         effects               // animation of the last turn's shots
+	targets    []targetMark          // common target of each army (see targets.go)
 	facingLeft map[*agents.Unit]bool // units drawn mirrored (see facing.go)
 	picked     *agents.Unit          // unit clicked on, shown in a card (see inspect.go)
 	header     int                   // height of the text above the map, in text pixels
@@ -127,6 +128,7 @@ func (g *Game) startGame() {
 	g.ticks = 0
 	g.fx = effects{}
 	g.initFacing()
+	g.updateTargets()
 	g.picked = nil
 	g.roster = g.roster[:0]
 	for _, a := range w.Armies {
@@ -230,6 +232,7 @@ func (g *Game) updatePlay() {
 		before, facing := g.positions(), g.facingAt()
 		g.w.Turn()
 		g.updateFacing(before)
+		g.updateTargets()
 		g.startEffects(facing)
 		if r := g.w.CheckResult(); r.Finished {
 			g.result = r
@@ -266,6 +269,7 @@ func (g *Game) drawMap(screen *ebiten.Image) {
 		g.drawUnit(screen, u)
 	}
 	g.drawEffects(screen)
+	g.drawTargets(screen)
 	g.drawPickMarks(screen)
 }
 

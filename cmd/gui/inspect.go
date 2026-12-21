@@ -17,15 +17,14 @@ import (
 )
 
 // Clicking a unit selects it: the map shows what it sees and where it can
-// shoot, the army's target is marked, and a card lists its stats. Clicking
+// shoot, a line leads to its army's target, and a card lists its stats. Clicking
 // a tile without a unit closes the card.
 
 var (
-	pickColor   = color.NRGBA{255, 230, 90, 255} // frame around the selected unit
-	fogColor    = color.NRGBA{0, 0, 0, 110}      // over the tiles it doesn't see
-	rangeColor  = color.NRGBA{255, 40, 40, 75}   // over the tiles it could shoot at
-	targetColor = color.NRGBA{255, 70, 60, 255}  // the army's target
-	cardColor   = color.NRGBA{20, 20, 26, 225}
+	pickColor  = color.NRGBA{255, 230, 90, 255} // frame around the selected unit
+	fogColor   = color.NRGBA{0, 0, 0, 110}      // over the tiles it doesn't see
+	rangeColor = color.NRGBA{255, 40, 40, 75}   // over the tiles it could shoot at
+	cardColor  = color.NRGBA{20, 20, 26, 225}
 )
 
 // pick selects the unit under the screen point at.
@@ -80,35 +79,22 @@ func (g *Game) pickZones() []byte {
 	return img.Pix
 }
 
-// drawPickMarks frames the selected unit and marks its army's target where
-// the army last saw it. Drawn over the units.
+// drawPickMarks frames the selected unit and links it to its army's target.
+// Drawn over the units.
 func (g *Game) drawPickMarks(screen *ebiten.Image) {
 	if !g.pickedAlive() {
 		return
 	}
 	u := g.picked
-	if s, ok := g.armyTarget(u); ok {
-		cx, cy := g.tileCenter(s.Position)
+	if m, ok := g.targetOf(u.Allegiance); ok {
+		tx, ty := g.tileCenter(m.pos)
 		ux, uy := g.tileCenter(u.Position)
-		k := g.effectScale()
-		vector.StrokeLine(screen, ux, uy, cx, cy, max(1, k), withAlpha(targetColor, 120), true)
-		vector.StrokeCircle(screen, cx, cy, (tileSize/2-2)*k, 2*k, targetColor, true)
-		vector.StrokeLine(screen, cx-8*k, cy, cx+8*k, cy, 2*k, targetColor, true)
-		vector.StrokeLine(screen, cx, cy-8*k, cx, cy+8*k, 2*k, targetColor, true)
+		vector.StrokeLine(screen, ux, uy, tx, ty, max(1, g.effectScale()), withAlpha(armyColor(u.Allegiance), 120), true)
 	}
 	// Around the tile, but never too small to be found on a big map.
 	cx, cy := g.tileCenter(u.Position)
 	side := int(math.Round(max(tileSize*g.view.scale, 14*g.view.ui)))
 	g.drawCorners(screen, int(cx)-side/2, int(cy)-side/2, side, side, side/4, max(1, side/16), pickColor)
-}
-
-// armyTarget is what the unit's army knows of the enemy it hunts.
-func (g *Game) armyTarget(u *agents.Unit) (agents.Sighting, bool) {
-	if u.Army == nil || u.Army.Target == nil {
-		return agents.Sighting{}, false
-	}
-	s, ok := u.Army.Sightings[u.Army.Target]
-	return s, ok
 }
 
 // drawCorners draws four corner brackets around a w x h rectangle at (x, y).
@@ -184,8 +170,12 @@ func (g *Game) pickLines() []string {
 	if a := u.Army; a != nil {
 		lines = append(lines, fmt.Sprintf("%s, %s", a.Strategy, planName(a.CurrentPlan)))
 		target := "Cible : aucune (exploration)"
-		if s, ok := g.armyTarget(u); ok {
-			target = fmt.Sprintf("Cible : %s en (%d, %d)", unitName(s.UnitType), s.Position.X, s.Position.Y)
+		if m, ok := g.targetOf(u.Allegiance); ok {
+			format := "Cible : %s en (%d, %d)"
+			if !m.seen {
+				format = "Cible perdue : %s vers (%d, %d)"
+			}
+			target = fmt.Sprintf(format, unitName(m.unit), m.pos.X, m.pos.Y)
 		}
 		lines = append(lines, target)
 	}

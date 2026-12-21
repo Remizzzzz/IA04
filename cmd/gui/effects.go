@@ -17,12 +17,16 @@ const (
 )
 
 // tracerColors is indexed by allegiance-1, like teams: the tracer of a shot
-// has the color of the shooter's army.
+// has the color of the shooter's army, and so has the crosshair on its target.
 var tracerColors = []color.NRGBA{
 	{240, 80, 60, 255},   // red
 	{80, 150, 245, 255},  // blue
 	{100, 210, 100, 255}, // green
 	{250, 170, 60, 255},  // orange
+}
+
+func armyColor(allegiance int) color.NRGBA {
+	return tracerColors[(allegiance-1+len(tracerColors))%len(tracerColors)]
 }
 
 // effects animates the shots of the last turn. World.Turn has already
@@ -75,7 +79,7 @@ func (g *Game) drawEffects(screen *ebiten.Image) {
 // drawProjectile draws a tracer flying from (x0, y0) to (x1, y1): p is how
 // far it got, from 0 to 1, and k the scale of the drawing. Snipers fire thin fast tracers, tanks big shells.
 func drawProjectile(screen *ebiten.Image, s world.Shot, x0, y0, x1, y1, p, k float32) {
-	c := tracerColors[(s.Allegiance-1+len(tracerColors))%len(tracerColors)]
+	c := armyColor(s.Allegiance)
 	width, tail := float32(3), float32(0.35)
 	switch s.Shooter {
 	case agents.Sniper:
