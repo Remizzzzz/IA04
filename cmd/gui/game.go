@@ -271,6 +271,7 @@ func (g *Game) drawMap(screen *ebiten.Image) {
 	g.view.toScreen(op)
 	screen.DrawImage(g.terrain, op)
 	g.drawPickZones(screen)
+	g.drawFormation(screen)
 	for _, u := range g.w.Units {
 		g.drawUnit(screen, u)
 	}

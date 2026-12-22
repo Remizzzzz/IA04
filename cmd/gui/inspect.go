@@ -17,9 +17,10 @@ import (
 )
 
 // Clicking a unit selects it: the map shows what it sees and where it can
-// shoot, a line leads to its army's target, and a card lists its stats. Clicking
-// a tile without a unit closes the card. K shows instead the map the unit knows
-// (its army's shared one, or its own in S0), and back.
+// shoot, a line leads to its army's target, an S3 army shows its formation
+// (see formation.go), and a card lists its stats. Clicking a tile without a
+// unit closes the card. K shows instead the map the unit knows (its army's
+// shared one, or its own in S0), and back.
 
 var (
 	pickColor    = color.NRGBA{255, 230, 90, 255} // frame around the selected unit
@@ -191,6 +192,9 @@ func (g *Game) pickLines() []string {
 			target = fmt.Sprintf(format, unitName(m.unit), m.pos.X, m.pos.Y)
 		}
 		lines = append(lines, target)
+		if f, ok := g.pickedFormation(); ok {
+			lines = append(lines, formationLine(f))
+		}
 	}
 	size := len(g.w.Grid)
 	whose, never := "unite seule", "Sombre : jamais vue par l'unite"
