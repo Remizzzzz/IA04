@@ -2,6 +2,7 @@ package sim
 
 import (
 	"fmt"
+	"reflect"
 	"soldier/cmd/agents"
 	"soldier/cmd/config"
 	"soldier/cmd/geometry"
@@ -82,7 +83,7 @@ func TestParallelSameAsSequential(t *testing.T) {
 	for i, p := range parallel {
 		one := game
 		one.Map.Seed = game.Map.Seed + int64(i)
-		if s := PlayGames(one, 1)[0]; s != p {
+		if s := PlayGames(one, 1)[0]; !reflect.DeepEqual(s, p) {
 			t.Errorf("seed %d: %+v in parallel, %+v alone", one.Map.Seed, p, s)
 		}
 	}
