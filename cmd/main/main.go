@@ -15,7 +15,10 @@ func main() {
 	}
 	fmt.Printf("Graine : %d\n", opts.game.Map.Seed) // print it so this exact game can be replayed
 	if opts.headless {
-		sim.SimulateHeadless(opts.game, opts.games)
+		if err := sim.SimulateHeadless(opts.game, opts.games, opts.csv); err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
 	} else {
 		sim.SimulateOnScreen(opts.game)
 	}

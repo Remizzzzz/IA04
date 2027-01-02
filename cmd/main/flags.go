@@ -17,7 +17,8 @@ const minSize = 8
 type options struct {
 	game     config.Game
 	headless bool
-	games    int // number of games to play in headless mode
+	games    int    // number of games to play in headless mode
+	csv      string // file to write one line per game in, with --headless (empty = none)
 }
 
 // readOptions reads the command-line flags, checks them and returns them
@@ -45,6 +46,9 @@ func readOptions() (options, error) {
 
 	games := flag.Int("games", 1,
 		"number of games to play with --headless, with seeds seed, seed+1...")
+
+	csvPath := flag.String("csv", "",
+		"with --headless, write one line per game to this CSV file")
 
 	flag.Parse()
 
@@ -76,13 +80,16 @@ func readOptions() (options, error) {
 	if *games > 1 && !*headless {
 		return options{}, fmt.Errorf("--games needs --headless")
 	}
+	if *csvPath != "" && !*headless {
+		return options{}, fmt.Errorf("--csv needs --headless")
+	}
 
 	game.Map.Seed = *seed
 	game.Map.Size = *size
 	game.Map.ObstacleFrequency = *obstacles
 	game.Map.Symmetry = sym
 	game.Strategies = armyStrategies
-	return options{game: game, headless: *headless, games: *games}, nil
+	return options{game: game, headless: *headless, games: *games, csv: *csvPath}, nil
 }
 
 var symmetryNames = map[string]geometry.Symmetry{

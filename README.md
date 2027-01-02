@@ -43,6 +43,32 @@ go run ./cmd/main --seed 42 --size 10 --obstacles 30 --symmetry vertical --strat
 
 Tous les flags sont optionnels (`go run ./cmd/main --help` pour la liste).
 
+### Exporter les résultats en CSV
+
+Avec `--headless`, l'option `--csv fichier.csv` écrit une ligne par partie dans ce fichier. Si le fichier existe déjà, il est écrasé.
+
+```
+go run ./cmd/main --headless --games 200 --seed 1 --strategies S0,S2 --csv resultats_S0_S2.csv
+go run ./cmd/main --headless --games 1000 --seed 1 --strategies S0,S3 --size 20 --obstacles 10 --csv resultats_S0_S3.csv
+```
+
+Le premier exemple est un essai rapide ; le second compare S0 et S3 sur 1000 parties, sur une carte plus grande et moins encombrée.
+
+|Colonne|Sens|
+|---|---|
+|`seed`|graine de la partie (la relancer avec `--seed` rejoue la même partie)|
+|`strategy1`, `strategy2`…|stratégie de chaque armée|
+|`winner`|armée gagnante (1, 2…), 0 = nul|
+|`turns`|nombre de tours joués|
+|`reason`|raison de la fin de partie|
+|`alive1`, `alive2`…|unités restantes de l'armée 1, de l'armée 2… (0 si elle est éliminée)|
+|`hp1`, `hp2`…|PV restants au total de l'armée 1, de l'armée 2…|
+|`size`, `obstacles`|taille de la carte et pourcentage d'obstacles réglés|
+
+Avec 3 ou 4 armées, les colonnes `strategy3`, `alive3`, `hp3`… s'ajoutent.
+
+Pour l'ouvrir dans Excel : Données > À partir d'un fichier texte/CSV, puis choisir l'encodage UTF-8 et le délimiteur virgule (sinon les accents de `reason` s'affichent mal).
+
 ### Paramètres de partie
 
 Tous les paramètres d'une partie (carte, stratégies, composition des armées, nombre maximal de tours) sont dans `cmd/config`, avec leurs valeurs par défaut (`config.Default()`). Les flags ne font que modifier cette config.

@@ -80,6 +80,8 @@ type GameSummary struct {
 	Description string
 	Turns       int
 	Survivors   int
+	Alive       []int // Alive[i]: units of army i+1 still alive at the end (0 if eliminated)
+	HP          []int // HP[i]: their life points, in total
 }
 
 // PlayGames plays games games without display, with seeds seed, seed+1..., in parallel.
@@ -96,6 +98,7 @@ func PlayGames(game config.Game, games int) []GameSummary {
 				g.Map.Seed = game.Map.Seed + int64(i)
 				w := NewGame(g)
 				summaries[i] = summarize(w, RunGame(w))
+				summaries[i].Alive, summaries[i].HP = remaining(w, len(g.Strategies))
 			}
 		}()
 	}
@@ -108,11 +111,17 @@ func PlayGames(game config.Game, games int) []GameSummary {
 }
 
 // SimulateHeadless plays games without display and prints the result.
-func SimulateHeadless(game config.Game, games int) {
+// If csvPath is not empty, it also writes one line per game to that file.
+func SimulateHeadless(game config.Game, games int, csvPath string) error {
 	summaries := PlayGames(game, games)
+	if csvPath != "" {
+		if err := WriteCSV(csvPath, game, summaries); err != nil {
+			return fmt.Errorf("export CSV : %w", err)
+		}
+	}
 	if games == 1 {
 		printResult(summaries[0])
-		return
+		return nil
 	}
 
 	wins := make([]int, len(game.Strategies)+1) // wins[0] counts draws
@@ -127,6 +136,21 @@ func SimulateHeadless(game config.Game, games int) {
 	}
 	fmt.Printf("Matchs nuls : %d\n", wins[0])
 	fmt.Printf("Tours en moyenne : %.1f\n", float64(turns)/float64(games))
+	return nil
+}
+
+// remaining counts, for each of the nArmies armies, the units still alive in
+// w and their life points: index i is army i+1. Dead units have left
+// w.Units, so an eliminated army counts 0.
+func remaining(w *world.World, nArmies int) (alive, hp []int) {
+	alive, hp = make([]int, nArmies), make([]int, nArmies)
+	for _, u := range w.Units {
+		if a := u.Allegiance - 1; u.Alive && a >= 0 && a < nArmies {
+			alive[a]++
+			hp[a] += u.LifePoints
+		}
+	}
+	return alive, hp
 }
 
 func summarize(w *world.World, result world.Result) GameSummary {
