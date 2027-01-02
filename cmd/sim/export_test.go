@@ -11,6 +11,7 @@ import (
 	"testing"
 )
 
+// Made by Claude :
 // readCSV writes summaries with WriteCSV and reads the file back.
 func readCSV(t *testing.T, game config.Game, summaries []GameSummary) [][]string {
 	t.Helper()
@@ -30,6 +31,8 @@ func readCSV(t *testing.T, game config.Game, summaries []GameSummary) [][]string
 	return lines
 }
 
+// Made by Claude :
+// TestWriteCSV checks the header and the lines written for a win and a draw.
 func TestWriteCSV(t *testing.T) {
 	game := config.Default()
 	game.Map.Size = 12
@@ -55,6 +58,7 @@ func TestWriteCSV(t *testing.T) {
 	}
 }
 
+// Made by Claude :
 // With 3 armies, strategy, alive and hp get a third column.
 func TestWriteCSVThreeArmies(t *testing.T) {
 	game := config.Default()

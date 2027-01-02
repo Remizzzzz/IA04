@@ -6,6 +6,7 @@ import (
 	"testing"
 )
 
+// Made by Claude :
 // In real games, an eliminated army has 0 units and 0 HP left, the winner
 // has its survivors, and no army has more HP than at the start.
 func TestRemainingAfterRealGames(t *testing.T) {
@@ -44,6 +45,7 @@ func TestRemainingAfterRealGames(t *testing.T) {
 	}
 }
 
+// Made by Claude :
 // Armies 1 and 2 are not swapped: the same games, counted here by
 // allegiance, give the same numbers, and some games give the two armies
 // different numbers, so a swap would show.
